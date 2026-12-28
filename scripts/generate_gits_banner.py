@@ -1061,10 +1061,13 @@ def screen_keys(name, i):
 
 
 spill = holo_spill(mid_mask)
+HOLO_ART = []                                            # se guardan para el reflejo en los anteojos
 for i, (make, hi) in enumerate(zip((holo_eye, holo_geisha, holo_unicorn, holo_desert), SCREENS)):
     k = nid("scr")
     screen_keys(k, i)
-    lay = hologram(make(), 400 + i * 10)
+    art_ = make()
+    HOLO_ART.append(np.clip(art_, 0, 255).astype(np.uint8))
+    lay = hologram(art_, 400 + i * 10)
     body.append(f'<g opacity="{1 if i == 0 else 0}" style="animation:{k} {CYC}s infinite linear">{glow_haze(hi, 440 + i)}'
                 f'<g transform="scale({1 / CR:.5f})">{image(rgba(np.broadcast_to(np.array(hi, float), spill.shape + (3,)), spill * 235), up=1)}</g>'
                 f'<g transform="translate({HOLO_CX - HOLO_W / 2:g} {HOLO_CY - HOLO_H / 2:g}) scale({1 / HRES:.5f})">{image(lay, up=1)}</g></g>')
@@ -1144,56 +1147,68 @@ for i, hi in enumerate(SCREENS):
 body.append(f'<circle cx="34.3" cy="82" r="2.4" fill="url(#rg)" shape-rendering="auto" style="animation:red 1.8s infinite steps(1)"/>' + rect(34, 81.7, .6, .6, "#e8555c", ' style="animation:red 1.8s infinite steps(1)"'))
 
 # ============================================================ 9. el personaje (tu avatar)
+AR = 4                                                         # píxeles por unidad de escena
 cut = Image.open(ROOT / "assets" / "avatar-cutout.png").convert("RGBA")
 cut = cut.crop(cut.getchannel("A").getbbox())                  # 287x460
-CH = 122
-CW = round(cut.width * CH / cut.height)
+CH = 122 * AR
+CW = round(cut.width * CH / cut.height / AR) * AR
 small = np.asarray(cut.resize((CW, CH), Image.LANCZOS), dtype=float)
-CX, CY = W - CW, H - CH
+CX, CY = W - CW // AR, H - CH // AR
 alpha = (small[..., 3] > 120).astype(float)
 rgb = small[..., :3]
 lum = (rgb @ np.array([.3, .59, .11])) / 255
-ly, lx = np.mgrid[0:CH, 0:CW]
+ly, lx = np.mgrid[0:CH, 0:CW] / AR
+put = lambda a: f'<g transform="translate({CX} {CY}) scale({1 / AR})">{image(a, up=1)}</g>'
 # luz principal desde la izquierda (la ciudad) y caída hacia abajo / derecha
-key = np.clip(1.18 - lx / CW * .7 - np.clip((ly - 70) / 60, 0, 1) * .55, .2, 1.1)
+key = np.clip(1.18 - lx / (CW / AR) * .7 - np.clip((ly - 70) / 60, 0, 1) * .55, .2, 1.1)
 graded = ramp(lum * key, [(0, (6, 8, 12)), (.18, (18, 23, 31)), (.38, (52, 54, 61)),
                           (.6, (124, 104, 95)), (.85, (204, 172, 148)), (1, (232, 210, 188))])
 graded = lerp(graded, rgb * key[..., None], .22)
-graded = posterize(graded, 28, strength=10)
-body.append(image(rgba(graded, alpha * 255), CX, CY))
+graded = posterize(graded, 64, strength=5)
+body.append(put(rgba(graded, alpha * 255)))
 
-# luz de borde (rim) y relleno del color del cartel, sincronizada
-left_edge = np.zeros((CH, CW))
-for d, w_ in [(1, 1.0), (2, .8), (3, .45), (5, .2)]:
-    sh = np.zeros_like(alpha); sh[:, d:] = alpha[:, :-d]
-    left_edge = np.maximum(left_edge, (alpha - sh > 0) * 0 + ((alpha > 0) & (np.roll(alpha, d, 1) == 0) | (lx < d) & (alpha > 0)) * w_)
-top_edge = ((alpha > 0) & (np.roll(alpha, 1, 0) == 0)).astype(float) * .7
-rim = np.clip(np.maximum(left_edge, top_edge) * (lum > .08) * (ly < 100) * np.clip(1.2 - lx / CW, 0, 1), 0, 1)
-rim = np.round(rim * 3) / 3
+# luz de borde (rim) del color del cartel, sincronizada: fuerte en el filo y sigue el relieve hacia adentro
+soft = np.asarray(Image.fromarray((lum * 255).astype(np.uint8)).resize((CW // 6, CH // 6), Image.BOX).resize((CW, CH), Image.BICUBIC), float) / 255
+rim = np.zeros((CH, CW))
+for d in range(1, 5 * AR + 1):                                 # distancia al vacío por la izquierda
+    gap = np.zeros((CH, CW), bool); gap[:, d:] = alpha[:, :-d] == 0; gap[:, :d] = True
+    rim = np.maximum(rim, gap * (1 - (d - 1) / (5 * AR)) ** 1.7)
+for d in range(1, 2 * AR + 1):                                 # y por arriba
+    gap = np.zeros((CH, CW), bool); gap[d:] = alpha[:-d] == 0
+    rim = np.maximum(rim, gap * .7 * (1 - (d - 1) / (2 * AR)) ** 1.7)
+relief = np.clip(.62 + (lum - soft) * 5, .2, 1.15)             # mechones y poros atrapan o pierden luz
+rim = np.clip(rim * relief * alpha * (ly < 100) * np.clip(1.2 - lx / (CW / AR), 0, 1), 0, 1)
+rim = np.round(rim * 8) / 8
+
+# los anteojos espejan la proyección que está mirando
+lm = Image.new("L", (CW * 2, CH * 2), 0); d_ = ImageDraw.Draw(lm); sc = CH / cut.height * 2
+LENS = ([(84, 184), (89, 178), (130, 172.5), (136, 177), (140, 210), (136, 220), (108, 225), (96, 222), (87, 208)],
+        [(46, 190), (61, 190), (70.5, 195), (74, 211), (65.5, 227), (56, 220), (48, 204)])
+for p in LENS:
+    d_.polygon([(x * sc, y * sc) for x, y in p], fill=255)
+lens = (np.asarray(lm.resize((CW, CH), Image.BOX), float) / 255) * alpha
 for i, hi in enumerate(SCREENS):
     lay = rgba(np.broadcast_to(np.array(hi, float), (CH, CW, 3)), rim * 230)
+    ref = np.zeros((CH, CW, 4)); s2 = CH / cut.height
+    for (x0, x1, y0, y1) in ((80, 144, 168, 230), (42, 78, 184, 232)):
+        a0, a1, b0, b1 = [round(v * s2) for v in (x0, x1, y0, y1)]
+        q = np.asarray(Image.fromarray(HOLO_ART[i], "RGB").transpose(Image.Transpose.FLIP_LEFT_RIGHT).resize((a1 - a0, b1 - b0), Image.BOX), float)
+        ref[b0:b1, a0:a1, :3] = q; ref[b0:b1, a0:a1, 3] = (.2 + .8 * q.max(-1) / 255) * 150
+    ref[..., 3] = np.round(ref[..., 3] * lens / 12) * 12
+    ref[..., :3] = posterize(ref[..., :3], 40, 5)
     lid = nid("rim")
     screen_keys(lid, i)
-    body.append(f'<g opacity="{1 if i == 0 else 0}" style="animation:{lid} {CYC}s infinite linear">{image(lay, CX, CY)}</g>')
+    body.append(f'<g opacity="{1 if i == 0 else 0}" style="animation:{lid} {CYC}s infinite linear">{put(ref)}{put(lay)}</g>')
 
-# reflejo de la ciudad en los anteojos
-s = CH / cut.height
-ox = (cut.getchannel("A").getbbox() if False else (173, 0))[0]
-LX0, LY0, LX1, LY1 = [round(v) for v in ((214 - 173) * s, 176 * s, (318 - 173) * s, 226 * s)]
-lens = np.zeros((CH, CW))
-lens[LY0:LY1, LX0:LX1] = 1
-lens *= (alpha > 0) * (rgb[..., 2] > rgb[..., 0] * .95) * (lum > .25)
+# un brillo que cruza los cristales
 css.append("@keyframes glint{0%,100%{transform:translateX(-14px)}50%{transform:translateX(14px)}}")
-gl = np.zeros((CH, CW, 4))
-for d in range(-30, 30):
-    m = (lx - ly == d) | (lx - ly == d + 1)
-    if d in (0, 1, 2):
-        gl[m & (lens > 0)] = (222, 234, 240, 120)
-lens_tint = rgba(np.broadcast_to(np.array([150, 188, 204], float), (CH, CW, 3)), lens * 40)
-body.append(image(lens_tint, CX, CY))
+s = CH / cut.height / AR
 clip = nid("lc")
-defs.append(f'<clipPath id="{clip}"><rect x="{CX + LX0}" y="{CY + LY0}" width="{LX1 - LX0}" height="{LY1 - LY0}"/></clipPath>')
-body.append(f'<g clip-path="url(#{clip})"><g style="animation:glint 6s infinite ease-in-out">{image(gl.astype(np.uint8), CX, CY)}</g></g>')
+defs.append(f'<clipPath id="{clip}">' + "".join('<polygon points="' + " ".join(f"{CX + x * s:.2f},{CY + y * s:.2f}" for x, y in p) + '"/>' for p in LENS) + '</clipPath>')
+gx, gy = CX + 28, CY + 53
+body.append(f'<g clip-path="url(#{clip})" shape-rendering="auto"><g style="animation:glint 6s infinite ease-in-out" fill="#dee9f0">'
+            f'<polygon points="{gx},{gy - 12} {gx + 2.2},{gy - 12} {gx - 9.8},{gy + 12} {gx - 12},{gy + 12}" opacity=".26"/>'
+            f'<polygon points="{gx + 3.2},{gy - 12} {gx + 3.9},{gy - 12} {gx - 8.1},{gy + 12} {gx - 8.8},{gy + 12}" opacity=".2"/></g></g>')
 
 
 # ============================================================ 10. lluvia
