@@ -724,6 +724,9 @@ for i, (make, hi) in enumerate(zip((holo_eye, holo_geisha, holo_unicorn, holo_de
     lay = hologram(make(), 400 + i * 10)
     body.append(f'<g opacity="{1 if i == 0 else 0}" style="animation:{k} {CYC}s infinite linear">{image(glow_haze(hi, 440 + i))}'
                 f'<g transform="translate({HOLO_CX - HOLO_W / 2:g} {HOLO_CY - HOLO_H / 2:g}) scale({1 / HRES:.5f})">{image(lay, up=1)}</g></g>')
+# humo industrial que pasa por delante de la proyección
+body.append(fog_layer(38, 92, 61, (92, 106, 112), .28, 75))
+body.append(fog_layer(62, 104, 67, (70, 82, 88), .32, 48, rev=True))
 
 body.append(rect(PYR_C - 1, PYR_TOP - 13, 2, 1, "#d23a44", ' style="animation:red 2.2s infinite steps(1)"'))
 body.append(flight(19, .68, 32, 4, False, .95))   # auto volador medio
