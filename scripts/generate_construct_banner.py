@@ -621,93 +621,162 @@ def _finish(big, w, h):
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA")
 
 
+def _band(mask, base, stops, y0, y1):
+    """Pinta una máscara con bandas horizontales de luz (reflejos de chapa). stops: [(y 0..1, factor)]."""
+    ys = np.clip((np.arange(mask.shape[0]) - y0) / max(1, y1 - y0), 0, 1)
+    k = np.interp(ys, [p for p, _ in stops], [v for _, v in stops])
+    k = np.round(k * 14) / 14                                                # escalones: sigue siendo pixel art
+    return np.clip(np.array(base, float)[None, None] * k[:, None, None], 0, 255)
+
+
 def vehicle_side(length, body, kind="sedan", res=S):
     """Vehículo de perfil mirando a la izquierda. Altura con proporción real (auto ~1.45 m x 4.6 m)."""
     VSr = VS * res                                      # supermuestreo sobre la resolución final
     ratio = {"sedan": .31, "taxi": .31, "police": .31, "van": .42, "bus": .27}[kind]
     L, Hh = length * VSr, length * ratio * VSr
     top_pad = int(Hh * (.14 if kind in ("taxi", "police") else .02))
-    im = Image.new("RGBA", (int(L), int(Hh) + top_pad + VSr * 2), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    size = (int(L), int(Hh) + top_pad + VSr * 2)
+    im = Image.new("RGBA", size, (0, 0, 0, 0)); d = ImageDraw.Draw(im)
     P = lambda pts: [(x * L, y * Hh + top_pad) for x, y in pts]
-    hi, mid, lo, dark = _shade(body, 1.22), body, _shade(body, .78), _shade(body, .5)
-    glass, glass_hi = (46, 58, 64), (120, 140, 140)
-    # sombra en el piso
-    d.ellipse([L * .02, Hh + top_pad - Hh * .06, L * .98, Hh + top_pad + Hh * .07], fill=(0, 0, 0, 120))
-    if kind == "bus":                                   # colectivo de la MTA de Nueva York
-        white, white_sh, mta_blue = (234, 236, 232), (196, 200, 198), (24, 70, 160)
-        tint = (26, 30, 36)
-        d.rounded_rectangle([0, top_pad, L - 1, Hh * .88 + top_pad], radius=Hh * .14, fill=white)   # techo redondeado
-        d.rectangle(P([(.0, .66), (1, .88)])[0] + P([(1, .88)])[0], fill=white_sh)                    # zócalo
-        d.rounded_rectangle(P([(.66, -.02), (.9, .05)])[0] + P([(.9, .05)])[0], radius=VSr, fill=(210, 214, 212))  # A/A
-        d.polygon(P([(.005, .2), (.05, .1), (.05, .56), (.005, .6)]), fill=tint)                       # parabrisas
-        d.line(P([(.012, .25), (.04, .14)]), fill=(110, 130, 134), width=VSr)
-        d.rectangle(P([(.012, .05), (.1, .1)])[0] + P([(.1, .1)])[0], fill=(30, 24, 18))               # cartel de destino
+    box = lambda x0, y0, x1, y1, c: d.rectangle([x0 * L, y0 * Hh + top_pad, x1 * L, y1 * Hh + top_pad], fill=c)
+    thin = max(1, int(VSr * .34))                       # ~1 px final (S x)
+    ln = lambda pts, c, w=1: d.line(P(pts), fill=c, width=int(thin * w))
+
+    def fill(pts, base, stops, y0, y1):
+        """Polígono con bandas de luz verticales."""
+        nonlocal im, d
+        m = Image.new("L", size, 0); ImageDraw.Draw(m).polygon(P(pts), fill=255)
+        col = _band(np.asarray(m), base, stops, y0 * Hh + top_pad, y1 * Hh + top_pad)
+        lay = Image.fromarray(np.broadcast_to(col, (size[1], size[0], 3)).astype(np.uint8), "RGB")
+        im.paste(lay, (0, 0), m); d = ImageDraw.Draw(im)
+
+    GLASS = (58, 72, 78)
+    GL = [(0, 1.55), (.3, 1.15), (.42, .62), (1, .42)]   # cielo reflejado arriba, interior oscuro abajo
+    d.ellipse([L * .02, Hh + top_pad - Hh * .06, L * .98, Hh + top_pad + Hh * .05], fill=(0, 0, 0, 120))   # sombra en el piso
+    if kind == "bus":                                   # colectivo urbano
+        white, blue, tint = (222, 226, 222), (38, 66, 116), (30, 38, 42)
+        d.rounded_rectangle([0, top_pad, L - 1, Hh * .88 + top_pad], radius=Hh * .1, fill=white)
+        fill([(.004, .1), (.996, .1), (1, .86), (0, .86)], white, [(0, 1.04), (.55, .96), (.72, .84), (1, .62)], .1, .86)
+        ln([(.03, .035), (.97, .035)], (246, 248, 244), 2)
+        ln([(.01, .1), (.99, .1)], (150, 156, 154))
+        d.rounded_rectangle(P([(.64, -.02), (.9, .04)])[0] + P([(.9, .04)])[0], radius=VSr, fill=(168, 174, 172))   # A/A
+        for gx_ in np.arange(.66, .89, .012):
+            ln([(gx_, -.005), (gx_, .03)], (112, 118, 118))
+        fill([(.004, .2), (.05, .12), (.05, .56), (.004, .6)], GLASS, GL, .12, .6)                      # parabrisas
+        box(.012, .045, .1, .098, (22, 22, 20))                                                          # cartel de destino
         for lx_ in np.arange(.016, .096, .008):
-            d.rectangle(P([(lx_, .062), (lx_ + .004, .088)])[0] + P([(lx_ + .004, .088)])[0], fill=(255, 150, 40))
-        d.rectangle(P([(.12, .14), (.94, .5)])[0] + P([(.94, .5)])[0], fill=tint)                     # banda de ventanas
+            box(lx_, .06, lx_ + .004, .085, (224, 150, 62))
+        fill([(.12, .14), (.94, .14), (.94, .5), (.12, .5)], GLASS, GL, .14, .5)                        # ventanas corridas
+        prs = random.Random(int(length))
+        for wx_ in np.arange(.135, .93, .0285):                                                          # pasajeros a contraluz
+            if prs.random() < .5 and not .49 < wx_ < .57:
+                y_ = .3 + prs.uniform(-.02, .03)
+                d.ellipse(P([(wx_, y_)])[0] + P([(wx_ + .0135, y_ + .085)])[0], fill=(16, 20, 22))
+                d.polygon(P([(wx_ - .005, .5), (wx_ + .001, y_ + .1), (wx_ + .013, y_ + .1), (wx_ + .019, .5)]), fill=(16, 20, 22))
         for wx_ in np.arange(.2, .94, .085):
-            d.line(P([(wx_, .14), (wx_, .5)]), fill=(70, 76, 80), width=max(1, VSr // 2))
-            d.line(P([(wx_ + .01, .17), (wx_ + .035, .17)]), fill=(90, 104, 110), width=max(1, VSr // 2))
-        for dx0, dx1 in ((.055, .115), (.5, .56)):                                                     # puertas
-            d.rectangle(P([(dx0, .14), (dx1, .84)])[0] + P([(dx1, .84)])[0], fill=(44, 52, 58))
-            d.line(P([((dx0 + dx1) / 2, .14), ((dx0 + dx1) / 2, .84)]), fill=(180, 184, 184), width=max(1, VSr // 2))
-            d.rectangle(P([(dx0, .5), (dx1, .54)])[0] + P([(dx1, .54)])[0], fill=(180, 184, 184))
-        d.rectangle(P([(.0, .56), (1, .63)])[0] + P([(1, .63)])[0], fill=mta_blue)                    # franja azul MTA
-        d.rectangle(P([(.0, .635), (1, .65)])[0] + P([(1, .65)])[0], fill=(120, 160, 220))
-        for gx_ in np.arange(.9, .99, .012):                                                          # rejilla del motor
-            d.line(P([(gx_, .68), (gx_, .84)]), fill=(120, 124, 124), width=max(1, VSr // 2))
-        d.line(P([(.0, .3), (-.01, .3)]), fill=(30, 30, 30), width=VSr)                                 # brazo del espejo
-        d.rectangle(P([(.0, .7), (.03, .78)])[0] + P([(.03, .78)])[0], fill=(250, 244, 200))           # faro
-        d.rectangle(P([(.975, .6), (1, .7)])[0] + P([(1, .7)])[0], fill=(220, 30, 36))                 # luz trasera
-        d.rectangle(P([(.0, .82), (1, .88)])[0] + P([(1, .88)])[0], fill=(54, 56, 58))                 # paragolpes/zócalo
-        wheels = [(.16, .87), (.74, .87)]
-        r = Hh * .12
+            box(wx_ - .0022, .14, wx_ + .0022, .5, (20, 24, 26))
+            ln([(wx_ - .083, .225), (wx_ - .003, .225)], (74, 88, 92))                                   # ventilete
+            ln([(wx_ - .05, .4), (wx_ - .03, .16)], (104, 122, 126))
+        for dx0, dx1 in ((.055, .115), (.5, .56)):                                                       # puertas
+            box(dx0, .13, dx1, .84, (52, 58, 60))
+            for a_ in (dx0 + .004, (dx0 + dx1) / 2 + .002):
+                fill([(a_, .16), (a_ + .024, .16), (a_ + .024, .78), (a_, .78)], GLASS, GL, .16, .78)
+            ln([((dx0 + dx1) / 2, .13), ((dx0 + dx1) / 2, .84)], (150, 156, 156))
+        for x0_, x1_ in ((0, .055), (.115, .5), (.56, 1)):                                               # franja, cortada en las puertas
+            box(x0_, .565, x1_, .625, blue)
+            box(x0_, .635, x1_, .647, (112, 130, 156))
+        for sx_ in np.arange(.2, .95, .085):                                                             # paneles remachados
+            if not .49 < sx_ < .57:
+                ln([(sx_, .66), (sx_, .82)], (128, 134, 132))
+        box(.905, .68, .985, .8, (70, 76, 76))                                                           # rejilla del motor
+        for gy_ in np.arange(.69, .8, .02):
+            ln([(.908, gy_), (.982, gy_)], (30, 34, 34))
+        ln([(.0, .3), (-.01, .3)], (30, 30, 30), 2)
+        box(0, .7, .024, .77, (240, 236, 206)); box(.978, .56, 1, .68, (150, 32, 34))
+        box(0, .82, 1, .88, (40, 44, 44))
+        wheels, r = [(.16, .87), (.74, .87)], Hh * .12
     else:
-        if kind == "van":
-            shell = [(0, .56), (.02, .44), (.16, .34), (.26, .06), (.3, .02), (.97, .02), (1, .07), (1, .76), (.97, .84),
-                     (.03, .84), (0, .76)]
-            win = [(.27, .34), (.32, .08), (.5, .08), (.5, .34)]
-            win2 = [(.53, .08), (.95, .08), (.95, .34), (.53, .34)]
-            wheels = [(.17, .82), (.82, .82)]
+        van = kind == "van"
+        if van:
+            shell = [(0, .58), (.008, .47), (.03, .43), (.15, .35), (.255, .075), (.285, .03), (.96, .02), (.99, .05), (1, .12),
+                     (1, .76), (.985, .84), (.015, .84), (0, .77)]
+            glasses = [[(.215, .335), (.292, .085), (.375, .08), (.375, .335)], [(.39, .08), (.545, .08), (.545, .335), (.39, .335)],
+                       [(.565, .08), (.745, .08), (.745, .335), (.565, .335)], [(.765, .08), (.945, .08), (.955, .1), (.96, .335), (.765, .335)]]
+            shield = [(.165, .34), (.262, .085), (.28, .085), (.198, .34)]
+            belt, sill, seams, handles = .36, .84, (.2, .382, .555, .755), (.345, .405)
+            wheels, r = [(.165, .83), (.82, .83)], Hh * .165
         else:
-            shell = [(0, .58), (.01, .48), (.06, .44), (.25, .39), (.31, .37), (.4, .07), (.45, .03), (.66, .03), (.72, .07),
-                     (.82, .34), (.96, .37), (1, .44), (1, .74), (.97, .81), (.03, .81), (0, .74)]
-            win = [(.34, .36), (.42, .09), (.555, .085), (.555, .355)]
-            win2 = [(.575, .085), (.67, .085), (.71, .11), (.79, .345), (.575, .35)]
-            wheels = [(.19, .78), (.8, .78)]
-        r = Hh * (.2 if kind != "van" else .18)
-        d.polygon(P(shell), fill=mid)
-        d.polygon(P([(x, max(y, .6)) for x, y in shell]), fill=lo)                                      # mitad baja en sombra
-        d.line(P([(.06, .45), (.97, .4)]), fill=hi, width=VSr * 2)                                       # línea de hombros
-        d.polygon(P(win), fill=glass); d.polygon(P(win2), fill=glass)
-        d.line(P([(win[0][0] + .03, win[0][1] - .05), (win[1][0] + .05, win[1][1] + .06)]), fill=glass_hi, width=VSr)  # reflejo
-        d.line(P([(.03, .63), (.98, .63)]), fill=_shade(body, 1.05), width=VSr)                         # moldura
-        for dx in ((.36, .56, .76) if kind != "van" else (.27, .52)):
-            d.line(P([(dx, .38), (dx, .78)]), fill=dark, width=max(1, VSr // 2))                         # puertas
-        for hx in ((.45, .65) if kind != "van" else (.36,)):
-            d.rectangle(P([(hx, .47), (hx + .04, .5)])[0] + P([(hx + .04, .5)])[0], fill=hi)           # manijas
-        d.rectangle(P([(0, .62), (.06, .76)])[0] + P([(.06, .76)])[0], fill=(40, 42, 44))               # paragolpes
-        d.rectangle(P([(.94, .62), (1, .76)])[0] + P([(1, .76)])[0], fill=(40, 42, 44))
-        d.rectangle(P([(0, .47), (.035, .55)])[0] + P([(.035, .55)])[0], fill=(250, 244, 200))          # faro
-        d.rectangle(P([(.965, .44), (1, .54)])[0] + P([(1, .54)])[0], fill=(220, 30, 36))                # luz trasera
-        if kind == "police":                                                    # puertas blancas, escudo, barral
-            d.polygon(P([(.33, .4), (.78, .37), (.79, .62), (.33, .62)]), fill=(232, 232, 226))
-            d.line(P([(.36, .38), (.36, .62)]), fill=dark, width=max(1, VSr // 2))
-            d.line(P([(.56, .38), (.56, .62)]), fill=(150, 150, 150), width=max(1, VSr // 2))
-            d.ellipse(P([(.43, .45), (.49, .56)])[0] + P([(.49, .56)])[0], fill=(206, 170, 60))
-            d.rectangle([L * .46, top_pad - Hh * .1, L * .64, top_pad + Hh * .03], fill=(30, 30, 34))
-            d.rectangle([L * .47, top_pad - Hh * .09, L * .55, top_pad + Hh * .0], fill=(220, 40, 50))
-            d.rectangle([L * .55, top_pad - Hh * .09, L * .63, top_pad + Hh * .0], fill=(50, 90, 230))
+            shell = [(0, .61), (.004, .51), (.02, .455), (.1, .42), (.27, .385), (.325, .355), (.425, .085), (.47, .04), (.56, .025),
+                     (.65, .035), (.705, .075), (.795, .325), (.835, .36), (.95, .38), (.992, .42), (1, .5), (1, .7), (.985, .79),
+                     (.015, .79), (0, .73)]
+            glasses = [[(.37, .35), (.443, .115), (.472, .085), (.552, .075), (.552, .345)],
+                       [(.57, .075), (.65, .085), (.668, .1), (.712, .34), (.57, .345)], [(.688, .12), (.7, .125), (.765, .335), (.73, .34)]]
+            shield = [(.335, .35), (.428, .1), (.44, .105), (.36, .35)]
+            belt, sill, seams, handles = .37, .79, (.335, .56, .725), (.515, .685)
+            wheels, r = [(.19, .79), (.8, .79)], Hh * .195
+        # chapa: techo claro, reflejo bajo la cintura, quiebre a media puerta y zócalo en sombra
+        fill(shell, body, [(0, 1.3), (.08, 1.12), (.42, 1.0), (.47, 1.38), (.53, 1.12), (.66, .98), (.68, .74), (.84, .62), (1, .4)], .02, sill)
+        up = [p for p in shell if p[1] < belt + .1 and p[0] not in (0, 1)]
+        ln([(x, y + .012) for x, y in up], _shade(body, 1.55), 1.2)                                       # canto con luz de cielo
+        fill(shield, GLASS, [(0, 1.7), (1, .8)], .08, belt)
+        for g_ in glasses:
+            d.polygon(P([(x + (.004 if x < np.mean([q[0] for q in g_]) else -.004) * -1, y + (.012 if y > .2 else -.012)) for x, y in g_]),
+                      fill=(18, 21, 23))                                                                   # burlete
+            fill(g_, GLASS, GL, .075, belt)
+        for hx in ((.43, .62) if not van else (.31, .47, .65)):                                            # apoyacabezas y conductor
+            d.rounded_rectangle(P([(hx + .06, .2)])[0] + P([(hx + .09, .34)])[0], radius=VSr, fill=(18, 22, 24))
+        hx = .455 if not van else .325
+        d.ellipse(P([(hx, .15)])[0] + P([(hx + .032, .27)])[0], fill=(14, 17, 19))
+        d.polygon(P([(hx - .012, .345), (hx + .002, .265), (hx + .04, .265), (hx + .055, .345)]), fill=(14, 17, 19))
+        for g_ in glasses[:3]:                                                                             # reflejo diagonal
+            x_ = g_[-1][0] - .03
+            ln([(x_ - .035, .315), (x_ - .01, .13)], (118, 138, 142), 1.3)
+        ln([(.03 if not van else .02, .475), (.985, .43 if not van else .44)], _shade(body, 1.5))         # nervio lateral
+        ln([(.03, .6), (.975, .6)], (30, 32, 34), 2.2); ln([(.03, .585), (.975, .585)], _shade(body, 1.3))   # bagueta
+        for dx in seams:
+            ln([(dx, belt), (dx, sill - .04)], _shade(body, .36)); ln([(dx + .004, belt + .02), (dx + .004, .57)], _shade(body, 1.25))
+        for hx in handles:
+            box(hx, .455, hx + .03, .485, _shade(body, .45)); box(hx, .45, hx + .03, .46, _shade(body, 1.6))
+        d.polygon(P([(.335, .37), (.34, .3), (.365, .3), (.37, .37)] if not van else [(.19, .36), (.195, .25), (.222, .25), (.225, .36)]),
+                  fill=_shade(body, .55))                                                                   # espejo
+        if not van:
+            ln([(.105, .435), (.32, .4)], _shade(body, .5)); ln([(.8, .385), (.95, .4)], _shade(body, .5))   # capó y baúl
+            ln([(.9, .53), (.93, .53)], _shade(body, .6))
+        # frente y cola: óptica, giro, paragolpes con goma, patente
+        box(0, .645, .055, .76, (52, 56, 58)); box(.945, .645, 1, .76, (52, 56, 58))
+        ln([(0, .66), (.055, .66)], (126, 132, 132)); ln([(.945, .66), (1, .66)], (126, 132, 132))
+        box(.002, .49, .04, .56, (30, 32, 34)); box(.002, .5, .028, .55, (242, 238, 212)); box(.03, .5, .043, .55, (196, 124, 48))
+        box(.962, .45, 1, .56, (40, 16, 18)); box(.968, .46, 1, .52, (168, 34, 38)); box(.968, .53, 1, .55, (196, 190, 178))
+        if kind == "police":                                                                               # puertas blancas, barral, defensa
+            fill([(.339, .385), (.722, .37), (.722, .74), (.339, .74)], (214, 218, 214),
+                 [(0, 1.0), (.2, 1.08), (.5, .96), (.58, .8), (1, .6)], .37, .74)
+            ln([(.56, .37), (.56, .74)], (84, 90, 92)); ln([(.339, .6), (.722, .6)], (92, 98, 100), 1.5)
+            for hx in handles:
+                box(hx, .455, hx + .03, .485, (70, 76, 78))
+            box(-.0, .56, .012, .78, (22, 24, 26)); box(.012, .6, .03, .625, (22, 24, 26)); box(.012, .72, .03, .745, (22, 24, 26))
+            ln([(.87, .37), (.885, -.1)], (40, 44, 46))                                                    # antena
+            d.ellipse(P([(.345, .3)])[0] + P([(.365, .37)])[0], fill=(150, 158, 158))                    # busca
+            d.rounded_rectangle([L * .465, top_pad - Hh * .085, L * .635, top_pad + Hh * .012], radius=VSr, fill=(26, 28, 32))
+            d.rectangle([L * .472, top_pad - Hh * .07, L * .545, top_pad - Hh * .015], fill=(112, 30, 36))
+            d.rectangle([L * .555, top_pad - Hh * .07, L * .628, top_pad - Hh * .015], fill=(34, 54, 116))
+            for x_ in (.49, .6):
+                d.rectangle([L * x_, top_pad + Hh * .0, L * (x_ + .012), top_pad + Hh * .035], fill=(26, 28, 32))
         if kind == "taxi":
-            d.rectangle([L * .5, top_pad - Hh * .12, L * .6, top_pad + Hh * .04], fill=(240, 236, 200))
-            d.line(P([(.08, .55), (.95, .52)]), fill=(30, 30, 30), width=VSr * 2)                        # franja
-    for wx, wy in wheels:                                                                                 # ruedas
+            d.rounded_rectangle([L * .51, top_pad - Hh * .1, L * .59, top_pad + Hh * .03], radius=VSr, fill=(40, 40, 38))
+            d.rectangle([L * .518, top_pad - Hh * .08, L * .582, top_pad + Hh * .0], fill=(236, 226, 180))
+            for x_ in np.arange(.345, .72, .02):                                                           # damero
+                box(x_, .5, x_ + .01, .525, (30, 30, 30)); box(x_ + .01, .525, x_ + .02, .55, (30, 30, 30))
+    for wx, wy in wheels:                                                                                   # ruedas
         cx, cy = wx * L, wy * Hh + top_pad
-        d.ellipse([cx - r * 1.18, cy - r * 1.18, cx + r * 1.18, cy + r * 1.18], fill=(22, 22, 24))      # pasarrueda
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(14, 14, 16))
-        d.ellipse([cx - r * .58, cy - r * .58, cx + r * .58, cy + r * .58], fill=(150, 154, 156))         # llanta
-        d.ellipse([cx - r * .4, cy - r * .4, cx + r * .4, cy + r * .4], fill=(104, 108, 110))
-        d.ellipse([cx - r * .14, cy - r * .14, cx + r * .14, cy + r * .14], fill=(40, 40, 42))
+        disc = lambda k, c: d.ellipse([cx - r * k, cy - r * k, cx + r * k, cy + r * k], fill=c)
+        if kind != "bus":
+            d.pieslice([cx - r * 1.28, cy - r * 1.28, cx + r * 1.28, cy + r * 1.28], 180, 360, fill=_shade(body, 1.2))   # labio
+        d.pieslice([cx - r * 1.19, cy - r * 1.19, cx + r * 1.19, cy + r * 1.19], 178, 362, fill=(10, 11, 12))
+        disc(1, (20, 21, 22)); disc(.9, (32, 34, 35)); disc(.7, (14, 15, 16)); disc(.66, (146, 152, 152)); disc(.56, (44, 48, 50))
+        for i_ in range(5):                                                                                # llanta de cinco rayos
+            a_ = i_ * 2 * np.pi / 5 - np.pi / 2
+            limb(d, (cx, cy), (cx + np.cos(a_) * r * .56, cy + np.sin(a_) * r * .56), r * .26, r * .2, (150, 156, 156))
+        disc(.2, (96, 102, 104)); disc(.09, (30, 32, 34))
     return _finish(im, int(im.width / VS), int(im.height / VS))
 
 
