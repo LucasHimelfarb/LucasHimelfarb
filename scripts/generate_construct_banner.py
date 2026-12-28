@@ -416,6 +416,20 @@ def facade(u, v, hb, base, aw, det, bid, kind="shop", corner_edge=False, width=N
     lint = up & (bx >= w0 - 1) & (bx < w1 + 1) & (rr >= h1) & (rr < h1 + 2.2) & (d > 10)
     sill = up & (bx >= w0 - 1.2) & (bx < w1 + 1.2) & (rr >= h0 - 1.6) & (rr < h0) & (d > 10)
     c = np.where((lint | sill)[..., None], c * (1 - det) + trim * det, c)
+    # volumen: la ventana está hundida (sombra del dintel y de la jamba) y las salientes arrojan sombra
+    deep = win & ((rr > h1 - 2.0) | (bx < w0 + 1.1))
+    c = np.where(deep[..., None], c * (1 - .5 * det), c)
+    c = np.where((win & (rr < h0 + .7))[..., None], c * (1 - .25 * det) + 40 * det, c)
+    lit_ = (lint & (rr >= h1 + 1.6)) | (sill & (rr >= h0 - .5))
+    c = np.where(lit_[..., None], c + 16 * det, c)
+    drop = up & (d > 10) & (bx >= w0 - .6) & (bx < w1 + 1.8) & (rr >= h0 - 3.0) & (rr < h0 - 1.6)
+    c = np.where(drop[..., None], c * (1 - .3 * det), c)
+    stain = up & (d > 10) & (bx >= w0 + 1) & (bx < w1 - 1) & (rr >= 1.2) & (rr < h0 - 3.0) & (((bx * 2.3 + wid) % 3.1) < 1.3)
+    c = np.where(stain[..., None], c * (1 - .1 * det), c)
+    c = np.where((up & (rr >= FLOOR_H - 1.2) & ~win)[..., None], c * (1 - .26 * det), c)          # bajo la moldura de piso
+    pier = up & ((bx < 1.0) | (bx >= BAY - 1.6)) & (d > 5)                                        # pilastras entre vanos
+    c = np.where((pier & (bx < 1.0))[..., None], c * (1 + .07 * det), c)
+    c = np.where((pier & (bx >= BAY - 1.6) & (bx < BAY - .8))[..., None], c * (1 - .16 * det), c)
     ac = win & (wid % 6 == 2) & (bx >= w0 + 1.5) & (bx < w1 - 1.5) & (rr < h0 + 4)                 # aire acondicionado
     c = np.where(ac[..., None], c * (1 - det) + np.array([150, 152, 150]) * det, c)
     c = np.where((ac & ((bx % 1.2) < .4))[..., None], c - 26 * det, c)
@@ -564,6 +578,14 @@ def grand_entrance(c, u, v, det, base, width):
     fanc = np.where((np.abs(v - 26.5) < .6)[..., None], [90, 70, 40], fanc)
     door_c = np.where(fan[..., None], fanc, bronze)
     sc = np.where(opening[..., None], door_c, sc)
+    # profundidad: la puerta está hundida y las columnas arrojan sombra sobre el muro
+    sc = np.where((opening & ((du < -DW + 1.8) | (arch_r > DW - 1.8) & (v >= 30)))[..., None], sc * .55, sc)
+    sc = np.where((opening & (np.abs(du) < DW) & (v < 26) & (v > 23.6))[..., None], sc * .6, sc)
+    for off in (DW + 7, DW + 19):
+        for sgn_ in (-1, 1):
+            q_ = u_ - (uc + sgn_ * off)
+            sc = np.where(((q_ > 2) & (q_ < 5) & (v >= 3.4) & (v < 50))[..., None], sc * .74, sc)
+    sc = np.where(((v >= 46.4) & (v < 50) & ~opening)[..., None], sc * .8, sc)
     # columnas acanaladas con base y capitel
     for off in (DW + 7, DW + 19):
         for sgn_ in (-1, 1):
@@ -587,6 +609,7 @@ def grand_entrance(c, u, v, det, base, width):
     # entablamento: arquitrabe, friso con triglifos y cornisa con dentículos
     sc = np.where(((v >= 50) & (v < 52))[..., None], stone + 14, sc)
     sc = np.where(((v >= 52) & (v < 56) & ((u_ % 5) < 1.2))[..., None], stone - 24, sc)
+    sc = np.where(((v >= 54.4) & (v < 56))[..., None], sc * .68, sc)                     # sombra de la cornisa
     sc = np.where(((v >= 56) & (v < 58.5))[..., None], stone + 24, sc)
     sc = np.where(((v >= 56.6) & (v < 57.6) & ((u_ % 2.2) < 1))[..., None], stone - 30, sc)
     return np.where(zone[..., None], c * (1 - det) + sc * det, c)
