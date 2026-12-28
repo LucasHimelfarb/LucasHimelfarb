@@ -2706,6 +2706,11 @@ def taxi_side(length, col):
     return im
 
 
+def ground_shadow(length, x=0.0, y=0.0):
+    """Sombra blanda bajo un vehículo apoyado en y."""
+    return f'<ellipse cx="{x + length / 2:.1f}" cy="{y - 1:.1f}" rx="{length * .485:.1f}" ry="1.7" fill="#04070a" opacity=".62"/>'
+
+
 def road_vehicle(kind, length, col, dirn):
     """Vehículo del tránsito, ya orientado (dirn > 0: hacia la derecha) y rotulado."""
     if kind == "bus":
@@ -2758,7 +2763,7 @@ for i in range(17):
                   f"{VPY + F * HC / z:.2f}px) scale({z_a / z:.4f})}}")
 frames.append(f"100%{{opacity:0;transform:translate({VPX:.1f}px,{VPY}px) scale(.02)}}")
 css.append(f"@keyframes {kb}{{{''.join(frames)}}}")
-turn_svg = (f'<g style="animation:{ka} {T}s infinite linear">{image(side, -lw(side) / 2, -lh(side) + 2)}'
+turn_svg = (f'<g style="animation:{ka} {T}s infinite linear">{ground_shadow(76, -38)}{image(side, -lw(side) / 2, -lh(side) + 2)}'
             f'{spinning_wheels(side, (x_turn - x_start) / (T_TURN - T_IN), -lw(side) / 2, -lh(side) + 2)}</g>'
             f'<g style="animation:{kb} {T}s infinite linear">{image(rear, -lw(rear) / 2, -lh(rear))}</g>')
 # va solo en la copia del tile que está en pantalla durante el giro (sin vuelta del tile en esa ventana)
@@ -3362,7 +3367,7 @@ for ly, dirn, k, vehs in LANES:
             random.choice(VEH_COLS)            # (mismo consumo aleatorio que antes, para no mover el resto de la escena)
         im = road_vehicle(kind, ln, col, dirn)
         x0 = j * gaps + phase
-        body.append(f'<g style="{track(x0, v, CSPAN, CMARG, ly)}"><g style="{WALK_VIS}">{image(im, 0, -lh(im) + 2)}'
+        body.append(f'<g style="{track(x0, v, CSPAN, CMARG, ly)}"><g style="{WALK_VIS}">{ground_shadow(ln)}{image(im, 0, -lh(im) + 2)}'
                     f'{spinning_wheels(im, v - NEAR_SPEED, 0, -lh(im) + 2)}</g></g>')
 
 # ============================================================ escena de infracción junto a nuestro cordón
