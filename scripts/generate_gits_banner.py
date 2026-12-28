@@ -438,6 +438,24 @@ def city_mid():
     return svg_, a[..., 3] > 0
 
 
+def holo_spill(mask):
+    """Luz del holograma sobre las aristas y techos que lo miran; se atenúa con la distancia."""
+    left = mask & ~np.roll(mask, 1, 1); right = mask & ~np.roll(mask, -1, 1); top_ = mask & ~np.roll(mask, 1, 0)
+    e = np.zeros(mask.shape)
+    for b in MID_B:                                                               # arista de cada torre que da a la luz
+        L, R_ = edges(b)
+        toL = b["x"] + b["bw"] / 2 > HOLO_CX
+        E_ = (L if toL else R_)[:, None]
+        q = (UX - E_) if toL else (E_ - UX)
+        w_ = np.clip(1 - q / 2.6, 0, 1) * (q >= 0)
+        e = np.where(mask & (UX >= L[:, None]) & (UX < R_[:, None]), w_ * .75, e)
+        t_ = np.abs(UY - b["top"] - .2) < .5
+        e = np.maximum(e, (t_ & (UX >= L[:, None]) & (UX < R_[:, None])) * .9)
+    dist = np.hypot((UX - HOLO_CX) / 92, (UY - HOLO_CY) / 62)
+    e = e * np.clip(1 - dist, 0, 1) ** 1.1 * mask
+    return np.round(e * 10) / 10
+
+
 body.append(city_far())
 
 # ============================================================ 3. llamaradas (animadas)
@@ -954,11 +972,13 @@ def screen_keys(name, i):
     css.append(f"@keyframes {name}{{" + "".join(f"{p:.2f}%{{opacity:{o}}}" for p, o in k) + "}")
 
 
+spill = holo_spill(mid_mask)
 for i, (make, hi) in enumerate(zip((holo_eye, holo_geisha, holo_unicorn, holo_desert), SCREENS)):
     k = nid("scr")
     screen_keys(k, i)
     lay = hologram(make(), 400 + i * 10)
     body.append(f'<g opacity="{1 if i == 0 else 0}" style="animation:{k} {CYC}s infinite linear">{image(glow_haze(hi, 440 + i))}'
+                f'<g transform="scale({1 / CR:.5f})">{image(rgba(np.broadcast_to(np.array(hi, float), spill.shape + (3,)), spill * 235), up=1)}</g>'
                 f'<g transform="translate({HOLO_CX - HOLO_W / 2:g} {HOLO_CY - HOLO_H / 2:g}) scale({1 / HRES:.5f})">{image(lay, up=1)}</g></g>')
 # humo industrial que pasa por delante de la proyección
 body.append(fog_layer(38, 92, 61, (92, 106, 112), .28, 75))
