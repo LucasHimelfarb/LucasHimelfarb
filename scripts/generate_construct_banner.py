@@ -875,7 +875,7 @@ def rabbit_art(w, h):
             for o_, cc in ((2, (6, 14, 12)), (0, c)):
                 d.rectangle([x + px_ * k + o_, y + py_ * k + o_, x + px_ * k + k - 1 + o_, y + py_ * k + k - 1 + o_], fill=cc)
     X = int(26 * uf)
-    tx("FOLLOW", X, int(6 * uf), 4, (150, 196, 164)); tx("THE WHITE", X, int(12 * uf), 4, (240, 244, 234)); tx("RABBIT", X, int(18 * uf), 4, (240, 244, 234))
+    tx("FOLLOW", X, int(7.6 * uf), 4, (150, 196, 164)); tx("THE WHITE", X, int(13.2 * uf), 4, (240, 244, 234)); tx("RABBIT", X, int(18.8 * uf), 4, (240, 244, 234))
     return np.asarray(out, float)
 
 
