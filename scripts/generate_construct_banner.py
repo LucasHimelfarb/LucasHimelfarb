@@ -1313,8 +1313,6 @@ cd.rect([0, AVE_TOP, TW, AVE_TOP + 3], fill=(150, 158, 140, 255))      # vereda 
 cd.hline(0, TW, AVE_TOP + 3, fill=(190, 196, 180, 255))                # cordón
 cd.d.rectangle([0, (AVE_TOP + 3) * S, TW * S, (AVE_TOP + 3) * S], fill=(222, 226, 212, 255))  # canto iluminado del cordón
 cd.rect([0, AVE_TOP + 4, TW, GROUND - 1], fill=(64, 70, 68, 255))     # calzada
-for lx in range(0, TW, 12):                                            # línea divisoria
-    cd.d.rectangle([lx * S, (AVE_TOP + 11) * S, (lx + 7) * S - 1, (AVE_TOP + 12) * S - 2], fill=(210, 204, 150, 255))
 cd.hline(0, TW, GROUND - 1, fill=(44, 50, 48, 255))
 cva = np.asarray(cv, dtype=float)
 m = cva[..., 3] > 0
@@ -1593,6 +1591,125 @@ diamond_plate(22, H - 12, 22, 9)
 diamond_plate(GX + GW + 22, H - 13, 24, 10)
 manhole(120, GROUND + 7, 6, 2.4)
 
+def ground_noise(shape, cx_, cy_, seed):
+    """Ruido suave 0..1 que empalma en los bordes del tramo. cx_, cy_: tamaño de la mancha en píxeles."""
+    h, w = shape; n = max(2, round(w / cx_))
+    g = np.random.default_rng(seed).random((max(2, h // cy_ + 2), n)).astype(np.float32); g = np.hstack([g[:, -2:], g, g[:, :2]])
+    big = np.asarray(Image.fromarray(g, "F").resize((round(w * (n + 4) / n), h), Image.BICUBIC))
+    x0 = round(w * 2 / n); return np.clip(big[:, x0:x0 + w], 0, 1)
+
+
+class Ground:
+    """Franja de suelo supermuestreada: x en unidades del tramo, y entre y0 e y1; ry filas finales por unidad."""
+
+    def __init__(self, y0, y1, ry, ss):
+        self.y0, self.sx, self.sy, self.ss, self.ry = y0, HR * 2, ry * ss, ss, ry
+        self.shape = (int(round((y1 - y0) * self.sy)), TW * self.sx)
+        self.y = y0 + (np.arange(self.shape[0])[:, None] + .5) / self.sy
+        self.x = (np.arange(self.shape[1])[None, :] + .5) / self.sx
+
+    def noise(self, cx_, cy_, seed):
+        return ground_noise(self.shape, cx_ * self.sx, max(1, round(cy_ * self.sy)), seed)
+
+    def start(self, rgb):
+        self.im = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB"); self.d = ImageDraw.Draw(self.im)
+
+    def P(self, pts):
+        return [(x * self.sx, (y - self.y0) * self.sy) for x, y in pts]
+
+    def poly(self, pts, c):
+        self.d.polygon(self.P(pts), fill=c)
+
+    def ell(self, x, y, rx, ry, c):
+        self.d.ellipse(self.P([(x - rx, y - ry)])[0] + self.P([(x + rx, y + ry)])[0], fill=c)
+
+    def line(self, pts, c, w):
+        """Trazo con ancho en unidades reales a lo ancho y a lo alto (la escala no es la misma)."""
+        for (xa, ya), (xb, yb) in zip(pts, pts[1:]):
+            self.poly([(xa - w / 2, ya), (xa, ya - w * .35), (xb, yb - w * .35), (xb + w / 2, yb), (xb, yb + w * .35), (xa, ya + w * .35)], c)
+
+    def tint(self, x, y, rx, ry, k):
+        """Mancha blanda que multiplica (k < 1 oscurece)."""
+        a, b = self.P([(x - rx, y - ry)])[0], self.P([(x + rx, y + ry)])[0]
+        c0, r0, c1, r1 = max(0, int(a[0])), max(0, int(a[1])), min(self.shape[1], int(b[0])), min(self.shape[0], int(b[1]))
+        if c1 <= c0 or r1 <= r0:
+            return
+        q = np.asarray(self.im).astype(float).copy(); reg = q[r0:r1, c0:c1]
+        m = np.clip(1.25 * (1 - ((self.x[:, c0:c1] - x) / rx) ** 2 - ((self.y[r0:r1] - y) / ry) ** 2), 0, 1)
+        reg *= (1 - m * (1 - k))[..., None]
+        self.im = Image.fromarray(q.astype(np.uint8), "RGB"); self.d = ImageDraw.Draw(self.im)
+
+    def cover(self, x, y, rx, ry, seed=0):
+        """Tapa de hierro fundido: marco, anillos, dameros en relieve y agujeros de izaje."""
+        self.ell(x, y, rx * 1.16, ry * 1.16, (74, 76, 72)); self.ell(x, y + .08, rx * 1.06, ry * 1.06, (30, 32, 31)); self.ell(x, y, rx, ry, (92, 94, 90)); self.ell(x, y + .1, rx * .94, ry * .92, (66, 68, 66))
+        for k, n in ((.8, 26), (.6, 19), (.4, 12)):
+            for i in range(n):
+                a = 2 * np.pi * (i + (k == .6) * .5) / n; q = .62 * np.pi / n
+                pt = lambda r, b: (x + rx * r * np.cos(b), y + ry * r * np.sin(b))
+                c = (124, 126, 120) if np.sin(a) < .2 else (104, 106, 101)
+                self.poly([pt(k - .07, a - q), pt(k + .07, a - q), pt(k + .07, a + q), pt(k - .07, a + q)], c)
+        self.ell(x, y, rx * .24, ry * .24, (112, 114, 108)); self.ell(x, y + .05, rx * .14, ry * .14, (58, 60, 58))
+        for s in (-1, 1):
+            self.ell(x + s * rx * .9, y, rx * .05, ry * .08, (14, 15, 15))
+
+    def done(self, colors, strength):
+        im = self.im.resize((TW * HR, self.shape[0] // self.ss), Image.BOX)
+        return Image.fromarray(posterize(np.asarray(im, float), colors, strength).astype(np.uint8), "RGB")
+
+
+def tile_image(im, y, h, id_):
+    """Raster del ancho del tramo, embebido una sola vez y repetido a la izquierda."""
+    return (f'<image id="{id_}" x="0" y="{fnum(y)}" width="{TW}" height="{fnum(h)}" preserveAspectRatio="none" href="{png_uri(im)}"/>'
+            f'<use href="#{id_}" x="-{TW}"/>')
+
+
+def cross_x(g):
+    """|X| real sobre la calle transversal para cada punto de la franja (la perspectiva de la calle del fondo)."""
+    return np.abs((g.x - GC) / ((g.y - VPY) / HC))
+
+
+def paint_avenue():
+    """Calzada: asfalto gastado por las huellas, parches, juntas de brea, bocas de registro, sendas y líneas despintadas.
+    Las sendas para cruzar la avenida (WR < |X| < WC) son rayas a lo largo de ella, apiladas en profundidad."""
+    g = Ground(AVE_TOP + 4, GROUND, HR, 2); r = random.Random(4401); y0 = AVE_TOP + 4
+    n1, n2, n3 = g.noise(26, 5, 1), g.noise(5, 1.4, 2), g.noise(.45, .3, 3)
+    lane = sum(np.exp(-((g.y - q) / .8) ** 2) for q in (y0 + 4.4, y0 + 8.4, y0 + 10.6, y0 + 14.4)) * .5
+    oil = np.exp(-((g.y - y0 - 12.4) / .8) ** 2) + np.exp(-((g.y - y0 - 6.2) / .7) ** 2)
+    k = .9 + .16 * (n1 - .5) + .12 * (n2 - .5) + .14 * (n3 - .5) + .1 * lane - .1 * oil * (.4 + n2)
+    k = k * np.interp(g.y, [y0, y0 + .5, y0 + 1.6, GROUND - 2.6, GROUND - 1, GROUND], [.55, .8, 1, 1, .8, .55])
+    rgb = np.array([66, 71, 69.]) * k[..., None] + ((n3 > .86) * 11)[..., None]
+    aX = cross_x(g); z = F * HC / (g.y - VPY); f = (g.y - VPY) / HC
+    worn = np.clip((n2 * .55 + n3 * .45 - .3) * 3.6, 0, 1)                             # la pintura salta por manchas
+    div = (np.abs(g.y - y0 - 7.4) < .42) & (g.x % 16 < 8.5) & (aX > WC + 2)
+    cross = (aX > WR + 1) & (aX < WC - 1) & (z % 6 < 2.6) & (g.y > y0 + 1.9) & (g.y < GROUND - 1)
+    stop = (aX > WC + 5) & (aX <= WC + 5 + np.maximum(2.2, 2.6 / f)) & (g.y > y0 + 1) & (g.y < GROUND - 1)
+    for m, c in ((div, (204, 190, 124)), (cross, (206, 208, 194)), (stop, (212, 214, 202))):
+        a = (m * (.58 + .38 * worn))[..., None]; rgb = rgb * (1 - a) + np.array(c, float) * a
+    g.start(rgb)
+    for x, y, w, h, c in ((48, y0 + 9.2, 19, 4.4, .8), (306, y0 + 2.6, 26, 3.4, 1.16), (398, y0 + 9.8, 15, 4.8, .78), (548, y0 + 3.2, 30, 3.2, .82)):    # parches de bacheo
+        g.poly([(x, y), (x + w, y), (x + w + h * .5, y + h), (x - h * .5, y + h)], tuple(int(v * c * .92) for v in (66, 71, 69)))
+        edge = [(x, y), (x + w, y), (x + w + h * .5, y + h), (x - h * .5, y + h), (x, y)]; g.line(edge, (32, 35, 35), .34); g.line([(a, b + .14) for a, b in edge[:2]], (92, 97, 94), .16)
+        for _ in range(int(w * h * 1.2)):
+            a, b = r.uniform(x + .5, x + w - .5), r.uniform(y + .3, y + h - .3); g.ell(a, b, .16, .08, r.choice([(82, 87, 84), (46, 50, 49)]))
+    for x, y, n in ((20, y0 + 5, 11), (110, y0 + 13, 13), (352, y0 + 12, 15), (440, y0 + 4.6, 12), (505, y0 + 13.4, 14), (606, y0 + 9, 10)):               # grietas selladas con brea
+        pts = [(x, y)]
+        for _ in range(n):
+            pts.append((pts[-1][0] + r.uniform(1, 3.4), min(GROUND - 2, max(y0 + 1.6, pts[-1][1] + r.uniform(-.9, .9)))))
+        g.line(pts, (30, 33, 33), .42)
+    g.cover(322, y0 + 13, 5.2, 1.9); g.cover(590, y0 + 4.4, 4.2, 1.3)
+    for x in (64, 574):                                                                # sumidero contra el cordón
+        g.poly([(x, GROUND - 2.3), (x + 9, GROUND - 2.3), (x + 9.8, GROUND - .3), (x - .8, GROUND - .3)], (84, 86, 82)); g.poly([(x + .4, GROUND - 2), (x + 8.6, GROUND - 2), (x + 9.2, GROUND - .5), (x - .2, GROUND - .5)], (12, 14, 14))
+        for q in np.arange(.9, 9, 1.05):
+            g.line([(x + q, GROUND - 2), (x + q * 1.07 - .3, GROUND - .5)], (96, 99, 95), .3)
+    for x, y, rx, ry in ((36, y0 + 12.6, 5, 1), (384, y0 + 6.4, 7, .8), (470, y0 + 12.4, 6, 1.1), (620, y0 + 12.2, 5, .9)):
+        g.tint(x, y, rx, ry, .66)                                                      # pérdidas de aceite
+    for _ in range(150):                                                               # hojas y mugre en la cuneta
+        x, y = r.uniform(1, TW - 1), GROUND - abs(r.gauss(0, .7)) - .15
+        if abs(x - GC) > 62:
+            g.ell(x, y, r.uniform(.2, .5), .13, r.choice([(94, 78, 48), (72, 60, 42), (110, 92, 58), (40, 42, 40), (120, 118, 108)]))
+    return g.done(88, 5)
+
+
 # Intersección con una sola perspectiva: la de la calle del fondo. Cada punto del piso se ubica en
 # coordenadas reales de esa calle (X a lo ancho, z en profundidad) y se proyecta igual que allá:
 #   x = GC + X * (y - VPY) / HC,   z = F * HC / (y - VPY)
@@ -1602,7 +1719,7 @@ manhole(120, GROUND + 7, 6, 2.4)
 #    de la avenida, apiladas en profundidad; la línea divisoria se corta en el cruce.
 xs_all = centers(0, TW)
 XW_END = H + 50                                           # fin de las rayas de nuestra senda (antes de la franja negra)
-for yr in range((AVE_TOP + 4) * S, H * S):
+for yr in range(GROUND * S, H * S):
     y_ = (yr + .5) / S                                   # centro de la fila dibujada, en coordenadas lógicas
     yi = int(np.floor(y_))                               # fila lógica
     f_ = (y_ - VPY) / HC
@@ -1610,17 +1727,7 @@ for yr in range((AVE_TOP + 4) * S, H * S):
     aX = np.abs(Xr)
     z_ = F * HC / (y_ - VPY)
     road = aX <= WR
-    if yi < GROUND:                                      # sobre la avenida
-        if yi == AVE_TOP + 11:
-            near[yr, aX < WC + 2, :3] = (64, 70, 68)     # la línea divisoria se corta en el cruce
-        cross = (aX > WR + 1) & (aX < WC - 1) & ((z_ % 6) < 2.6) & (yi > AVE_TOP + 5) & (yi < GROUND - 1)
-        near[yr, cross, :3] = (220, 222, 210)
-        # líneas de detención a ambos lados del cruce, separadas de la senda y a lo ancho de toda la avenida
-        sw_ = max(2.2, 2.6 / f_)                          # ancho suficiente para que la diagonal no se corte
-        if AVE_TOP + 5 <= yi < GROUND - 1:
-            stop_av = (aX > WC + 5) & (aX <= WC + 5 + sw_)
-            near[yr, stop_av, :3] = (236, 238, 228)
-    else:                                                # nuestra vereda: en coordenadas de suelo (escala del cordón)
+    if yi >= GROUND:                                     # nuestra vereda: en coordenadas de suelo (escala del cordón)
         f_ = (GROUND - VPY) / HC
         Xr = (xs_all - GC) / f_
         aX = np.abs(Xr)
@@ -1812,7 +1919,7 @@ tile = image(Image.fromarray(top_arr, "RGBA")).replace("<image ", '<image id="ti
 band_im = Image.fromarray(near_full[GROUND * S:], "RGBA")
 # fase del tile: al congelar, la senda queda justo debajo de Claude y Lucas (x ≈ 93..185)
 TILE0 = 93 - GX - NEAR_SPEED * F0
-body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}">{tile}</g>')
+body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}">{tile}{tile_image(paint_avenue(), AVE_TOP + 4, GROUND - AVE_TOP - 4, "roadA")}</g>')
 
 # Pantalla LED de Coca-Cola (como las de Times Square): piezas "fotográficas" vistas a través de la trama de LEDs
 COKE_RED = (214, 14, 28)
