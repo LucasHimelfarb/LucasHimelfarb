@@ -2457,6 +2457,10 @@ PCL, VCL = 80, 76                                        # largo del patrullero 
 PCX = GX + GW + 8                                        # pasada la esquina (cruza la costura del tile)
 PBASE = GROUND                                           # ruedas contra el cordón
 pcar = vehicle_side(PCL, (26, 28, 32), "police").transpose(Image.FLIP_LEFT_RIGHT)   # mira a la derecha
+_pd = ImageDraw.Draw(pcar)                               # rótulo (después de espejar, para que se lea)
+_px0, _py0 = round(pcar.width * .335), round(pcar.height * .535)
+for _x, _y in mini_px("POLICE", 0, 0):
+    _pd.rectangle([_px0 + _x * 2, _py0 + _y * 2, _px0 + _x * 2 + 1, _py0 + _y * 2 + 1], fill=(34, 40, 46))
 car_h = PCL * .31
 OH = round(car_h * 1.75 / 1.45)                          # alto del oficial a escala del auto
 ofr = [officer_writing(OH, k) for k in range(4)]
@@ -2471,12 +2475,12 @@ sign = no_parking_sign(40)
 SX, SY = VCX + VCL - 16, GROUND + 4 - lh(sign)       # en la vereda, junto al cordón, frente al infractor
 _hh = PCL * .31 * VS * S
 _tp = int(_hh * .14)
-bar_y0, bar_y1 = p_y + (_tp - _hh * .1) / (VS * S), p_y + (_tp + _hh * .03) / (VS * S)
+bar_y0, bar_y1 = p_y + (_tp - _hh * .075) / (VS * S), p_y + (_tp + _hh * .0) / (VS * S)
 bar_xb, bar_xm, bar_xr = PCX + PCL * (1 - .63), PCX + PCL * (1 - .55), PCX + PCL * (1 - .47)
-defs.append('<radialGradient id="sirR"><stop offset="0" stop-color="#ff3040" stop-opacity=".75"/>'
-            '<stop offset="1" stop-color="#ff3040" stop-opacity="0"/></radialGradient>'
-            '<radialGradient id="sirB"><stop offset="0" stop-color="#3a70ff" stop-opacity=".75"/>'
-            '<stop offset="1" stop-color="#3a70ff" stop-opacity="0"/></radialGradient>')
+defs.append('<radialGradient id="sirR"><stop offset="0" stop-color="#e0333f" stop-opacity=".75"/>'
+            '<stop offset="1" stop-color="#e0333f" stop-opacity="0"/></radialGradient>'
+            '<radialGradient id="sirB"><stop offset="0" stop-color="#3f6fe0" stop-opacity=".75"/>'
+            '<stop offset="1" stop-color="#3f6fe0" stop-opacity="0"/></radialGradient>')
 css.append("@keyframes sirR{0%,8%{opacity:1}9%,16%{opacity:0}17%,25%{opacity:1}26%,100%{opacity:0}}"
            "@keyframes sirB{0%,49%{opacity:0}50%,58%{opacity:1}59%,66%{opacity:0}67%,75%{opacity:1}76%,100%{opacity:0}}")
 for k in range(4):                                       # escritura: 4 cuadros que se alternan
@@ -2485,10 +2489,10 @@ for k in range(4):                                       # escritura: 4 cuadros 
                if k else "@keyframes wr0{0%,24.99%{opacity:1}25%,100%{opacity:0}}")
 bh_ = bar_y1 - bar_y0
 siren = (f'<g style="animation:sirB .9s infinite steps(1)">'
-         f'<ellipse cx="{(bar_xb + bar_xm) / 2:.1f}" cy="{bar_y0 + bh_ / 2:.1f}" rx="15" ry="9" fill="url(#sirB)"/>'
+         f'<ellipse cx="{(bar_xb + bar_xm) / 2:.1f}" cy="{bar_y0 + bh_ / 2:.1f}" rx="13" ry="8" fill="url(#sirB)"/>'
          f'<rect x="{bar_xb:.1f}" y="{bar_y0:.1f}" width="{bar_xm - bar_xb:.1f}" height="{bh_:.1f}" fill="#d4e0ff"/></g>'
          f'<g style="animation:sirR .9s infinite steps(1)">'
-         f'<ellipse cx="{(bar_xm + bar_xr) / 2:.1f}" cy="{bar_y0 + bh_ / 2:.1f}" rx="15" ry="9" fill="url(#sirR)"/>'
+         f'<ellipse cx="{(bar_xm + bar_xr) / 2:.1f}" cy="{bar_y0 + bh_ / 2:.1f}" rx="13" ry="8" fill="url(#sirR)"/>'
          f'<rect x="{bar_xm:.1f}" y="{bar_y0:.1f}" width="{bar_xr - bar_xm:.1f}" height="{bh_:.1f}" fill="#ffd0d4"/></g>')
 writing = "".join(f'<g opacity="{1 if k == 0 else 0}" style="animation:wr{k} 1.6s infinite steps(1)">'
                   f'{image(ofr[k], o_x, o_y)}</g>' for k in range(4))
