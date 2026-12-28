@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/lucas-himelfarb-banner-v3.svg" alt="Lucas en pixel art mirando una ciudad cyberpunk bajo la lluvia, con autos voladores policiales" width="100%">
+  <img src="assets/lucas-himelfarb-banner-v3.svg" alt="Lucas en pixel art mirando una ciudad cyberpunk bajo la lluvia, con autos voladores policiales y, sobre una pirámide, un holograma gigante entre la bruma que alterna un ojo, una geisha, un unicornio de origami y un caminante en un desierto naranja" width="100%">
 </p>
 
 <p align="center">
