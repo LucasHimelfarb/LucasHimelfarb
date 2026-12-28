@@ -1325,16 +1325,6 @@ cd.rect([0, AVE_TOP + 4, TW, GROUND - 1], fill=(64, 70, 68, 255))     # calzada
 for lx in range(0, TW, 12):                                            # línea divisoria
     cd.d.rectangle([lx * S, (AVE_TOP + 11) * S, (lx + 7) * S - 1, (AVE_TOP + 12) * S - 2], fill=(210, 204, 150, 255))
 cd.hline(0, TW, GROUND - 1, fill=(44, 50, 48, 255))
-# semáforo en la esquina
-sx_ = GX + GW + 2
-cd.rect([sx_, 40, sx_ + 1, GROUND], fill=(30, 36, 32, 255))
-cd.d.rectangle([sx_ * S, 40 * S, sx_ * S, GROUND * S], fill=(58, 66, 60, 255))                     # brillo del poste
-cd.rect([sx_ - 2, 32, sx_ + 3, 42], fill=(24, 28, 26, 255))
-for k_, (yl, on) in enumerate(((33, (255, 60, 60)), (36, (60, 50, 30)), (39, (30, 60, 40)))):     # luces redondas con visera
-    cd.d.rectangle([(sx_ - 1) * S, yl * S, (sx_ + 3) * S - 1, yl * S], fill=(12, 14, 12, 255))
-    cd.d.ellipse([(sx_ - 1) * S, yl * S + 1, (sx_ + 3) * S - 1, (yl + 3) * S - 1], fill=on + (255,))
-    if k_ == 0:
-        cd.d.point(((sx_ - 1) * S + 2, yl * S + 3), fill=(255, 190, 180, 255))
 cva = np.asarray(cv, dtype=float)
 m = cva[..., 3] > 0
 near[m, :3] = cva[m, :3]; near[m, 3] = 255
@@ -2815,9 +2805,47 @@ for lx_, arm_ in ((72, -1), (134, 1), (457, -1), (531.5, 1)):             # entr
     im_, c_ = bishop_lamp(arm_); far_props.append((im_, lx_ - c_, FAR_BASE - lh(im_)))
 
 
+def traffic_signal():
+    """Semáforo de la esquina: columna verde oliva, tres luces con visera, peatonal en rojo y los nombres de las calles."""
+    p = Prop(20, 51, 5); g, hi = (46, 54, 44), (128, 138, 116); cx = 14.6
+    p.cyl(cx - .8, 3.4, cx + .8, 46, g, cx - .95, cx + .95)
+    p.cyl(cx - 1.4, 45, cx + 1.4, 48.6, g, cx - 1.9, cx + 1.9); p.cyl(cx - 2.5, 48.6, cx + 2.5, 50.6, g); p.ln([(cx - 2.4, 48.65), (cx + 1.6, 48.65)], hi, .16)
+    for q in (-1.9, 1.7):
+        p.box(cx + q, 48.1, cx + q + .5, 48.7, (92, 96, 92))
+    p.box(cx - .55, 40.6, cx + .55, 43.4, (34, 40, 33), .2); p.ell(cx + .25, 42, .14, (150, 154, 146))                 # tapa de registro
+    p.box(cx - 3.1, 7.5, cx + 3.1, 23.2, (14, 17, 15), .5)                                                            # pantalla de contraste
+    p.box(cx - 2.5, 8, cx + 2.5, 22.7, g, .6); p.ln([(cx - 2.35, 8.6), (cx - 2.35, 22.2)], hi, .22)
+    for i, (on, off) in enumerate((((240, 62, 52), 1), ((74, 58, 28), 0), ((26, 60, 46), 0))):
+        y = 10.6 + i * 4.8
+        p.ell(cx, y, 1.95, (12, 14, 13)); p.ell(cx, y + .1, 1.62, on)
+        if off:
+            p.ell(cx, y + .15, 1.1, (255, 104, 84)); p.ell(cx - .35, y - .1, .5, (255, 208, 190))
+        else:
+            p.ln([(cx - 1, y + .9), (cx + .9, y + .95)], tuple(int(v * 1.7) for v in on), .24)
+        a = np.linspace(np.pi * 1.0, np.pi * 2.0, 20)                                                                 # visera
+        p.poly([(cx + 2.15 * np.cos(q), y + 2.2 * np.sin(q)) for q in a] + [(cx + 1.75 * np.cos(q), y - .2 + 1.35 * np.sin(q)) for q in a[::-1]], (22, 26, 22))
+        p.ln([(cx + 2.05 * np.cos(q), y + 2.1 * np.sin(q)) for q in a[2:13]], (96, 106, 90), .18)
+        if i:
+            p.ln([(cx - 2.4, y - 2.4), (cx + 2.4, y - 2.4)], (24, 29, 24), .22)
+    # peatonal
+    p.box(cx - 3, 29.6, cx + 3, 35.4, (28, 32, 28), .4); p.box(cx - 2.6, 30, cx + 2.6, 35, (10, 11, 11)); p.ln([(cx - 2.9, 29.75), (cx + 2.8, 29.75)], hi, .2)
+    p.text("DONT", cx, 30.6, (246, 104, 62), 2); p.text("WALK", cx, 32.8, (246, 104, 62), 2)
+    # chapas con los nombres: la esquina de la cabina
+    for x0, x1, y, s in ((cx - 5.4, cx + 5.4, 3.2, "LAKE ST"), (.6, cx - .6, 25, "WELLS ST")):
+        p.box(x0, y, x1, y + 3.1, (206, 210, 198), .3); p.box(x0 + .22, y + .22, x1 - .22, y + 2.88, (30, 76, 58), .2)
+        p.text(s, (x0 + x1) / 2, y + .75, (226, 230, 216), 2)
+    p.box(cx - .9, 25.3, cx + .9, 25.8, (90, 96, 88)); p.box(cx - .9, 27.2, cx + .9, 27.7, (90, 96, 88))
+    p.box(cx - .85, 37, cx + .7, 38.9, (188, 184, 166)); p.ln([(cx - .6, 37.6), (cx + .4, 37.6)], (120, 44, 40), .22)     # sticker
+    p.wear(.2, (66, 56, 44), .2)
+    return p.done(96), cx
+
+
+im_, c_ = traffic_signal(); far_props.append((im_, GX + GW + 3 - c_, FAR_BASE - lh(im_)))
+
+
 # (misma animación que la capa de los carteles: van pegadas a la vereda de enfrente)
 far_svg = "".join(f'<ellipse cx="{x + lw(im) / 2:.1f}" cy="{FAR_BASE - .1:.1f}" rx="{min(8, lw(im) * .42):.1f}" ry=".8" fill="#05080a" opacity=".35"/>' if lw(im) < 15 else "" for im, x, y in far_props)
-far_svg += "".join(image(im, x, y) for im, x, y in far_props) + ''
+far_svg += "".join(image(im, x, y) for im, x, y in far_props) + f'<ellipse cx="{GX + GW + 3}" cy="{FAR_BASE - 40.4:.1f}" rx="7" ry="6" fill="url(#sirR)" opacity=".5"/>'
 body.append(f'<g style="{tile_track}"><g style="{WALK_VIS}">{both_tiles(far_svg)}</g></g>')
 
 # ------------------------------------------------ un auto dobla en la esquina y se pierde por la calle
