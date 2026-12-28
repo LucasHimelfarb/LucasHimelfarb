@@ -616,7 +616,7 @@ def _finish(big, w, h):
     a = np.asarray(sm, dtype=float)
     out = a.copy()
     alpha = a[..., 3] > 110
-    out[..., :3] = np.where(a[..., 3:4] > 0, a[..., :3] / np.maximum(a[..., 3:4], 1) * 255, 0)
+    # (resize ya promedia RGBA con alfa premultiplicado: volver a dividir quemaba los bordes a blanco)
     out[..., 3] = alpha * 255
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA")
 
