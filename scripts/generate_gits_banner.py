@@ -421,8 +421,8 @@ body.append(image(flick.astype(np.uint8), attrs=' style="animation:wfl 11s infin
 
 # ============================================================ 7. cartel holográfico (3 pantallas)
 CYC = 20  # 4 pantallas x 5 s
-SCREENS = [((255, 70, 170), (60, 10, 50)), ((70, 220, 255), (8, 30, 50)), ((255, 170, 70), (60, 24, 8)),
-           ((170, 240, 60), (14, 40, 10))]
+SCREENS = [((178, 62, 62), (38, 10, 14)), ((124, 190, 208), (10, 28, 40)), ((212, 160, 92), (44, 28, 14)),
+           ((138, 158, 104), (18, 28, 20))]
 NS = len(SCREENS); SP = 100 / NS
 bx, by, bw_, bh_ = BILL
 for i, (hi, lo) in enumerate(SCREENS):
@@ -435,14 +435,14 @@ for i, (hi, lo) in enumerate(SCREENS):
             for cy in range(2, bh_ - 2, 3):
                 if rr.random() < .7:
                     w_ = rr.integers(1, 3)
-                    g[cy:cy + 2, cx:cx + w_] = (255, 220, 240)
+                    g[cy:cy + 2, cx:cx + w_] = (236, 216, 208)
     elif i == 1:  # ojo / iris
         cy, cx = bh_ // 2, bw_ // 2
         m = ((np.mgrid[0:bh_, 0:bw_][0] - cy) / 7) ** 2 + ((np.mgrid[0:bh_, 0:bw_][1] - cx) / 8) ** 2
-        g[m < 1] = (200, 250, 255); g[m < .45] = (20, 90, 120); g[m < .12] = (5, 10, 20)
+        g[m < 1] = (192, 222, 230); g[m < .45] = (30, 78, 98); g[m < .12] = (5, 10, 20)
     elif i == 2:  # franjas + bloque de texto
-        g[::4] = lerp(g[::4], np.array([255, 230, 180]), .5)
-        g[bh_ // 2 - 4:bh_ // 2 + 4, 3:bw_ - 3] = (255, 236, 200)
+        g[::4] = lerp(g[::4], np.array([226, 206, 170]), .5)
+        g[bh_ // 2 - 4:bh_ // 2 + 4, 3:bw_ - 3] = (232, 218, 190)
         for cx in range(4, bw_ - 4, 3):
             g[bh_ // 2 - 2:bh_ // 2 + 2, cx] = (90, 30, 10)
     else:        # Limao: rodaja de lima
@@ -450,10 +450,10 @@ for i, (hi, lo) in enumerate(SCREENS):
         cy, cx = 11, bw_ / 2 - .5
         d = np.hypot(gy - cy, gx - cx)
         ang = np.arctan2(gy - cy, gx - cx)
-        g[d < 8] = (60, 140, 30); g[d < 7] = (190, 245, 90); g[d < 6] = (225, 255, 150)
+        g[d < 8] = (62, 98, 44); g[d < 7] = (146, 166, 106); g[d < 6] = (194, 206, 160)
         seg = (np.abs(np.sin(ang * 3.5)) < .22) & (d < 6) & (d > 1.2)
-        g[seg] = (190, 245, 90)
-        g[d < 1.2] = (240, 255, 200)
+        g[seg] = (128, 148, 90)
+        g[d < 1.2] = (222, 232, 196)
     g[::2] *= .82  # scanlines
     full = np.zeros((H, W, 4))
     full[by:by + bh_, bx:bx + bw_, :3] = posterize(g, 12, 10)
