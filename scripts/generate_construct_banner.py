@@ -3066,170 +3066,281 @@ def rim_light(im, col):
     return Image.fromarray(a.astype(np.uint8), "RGBA")
 
 
+HERO_N = 8                                               # cuadros de marcha
+HERO_CW = .96                                            # ancho del lienzo (fracción del alto): entra el vuelo del tapado
+HERO_BOX = .62                                           # ancho nominal con el que se ubican en la escena
+WARDROBE = {
+    # Lucas: tapado negro ceñido, cuello mao alto, cierre cruzado con broches de plata, forro petróleo
+    "neo": dict(ramp=[(7, 8, 11), (13, 14, 18), (21, 23, 28), (33, 36, 43), (54, 59, 69), (92, 100, 114), (150, 160, 176)],
+                lining=[(8, 20, 30), (14, 36, 52), (24, 58, 80), (40, 88, 116), (74, 130, 158)], metal=(176, 184, 190),
+                trail=.17, flare=.05, waist=.072, croc=False),
+    # Claude: cuero grabado, solapas anchas, cuello levantado, chaleco bordó con cadena, forro bordó
+    "morpheus": dict(ramp=[(8, 11, 10), (15, 19, 17), (24, 30, 27), (38, 46, 41), (60, 71, 63), (98, 111, 99), (152, 164, 148)],
+                     lining=[(34, 8, 14), (62, 14, 24), (94, 24, 36), (130, 40, 52), (172, 74, 80)], metal=(206, 172, 96),
+                     trail=.15, flare=.075, waist=.08, croc=True),
+}
+
+
+def _smooth(pts, n=10):
+    """Contorno curvo (Catmull-Rom cerrado) que pasa por los puntos."""
+    p = np.array(pts, float); out = []
+    for i in range(len(p)):
+        a, b, c, e = p[i - 1], p[i], p[(i + 1) % len(p)], p[(i + 2) % len(p)]
+        for t in np.linspace(0, 1, n, endpoint=False):
+            out.append(tuple(.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - e) * t * t + (3 * b - a - 3 * c + e) * t ** 3)))
+    return out
+
+
+def _cloth(d, point, shade, ramp, ns=54, nv=30):
+    """Superficie de tela: point(s, v) -> (x, y) y shade(s, v) -> 0..1, pintada con los tonos planos de ramp."""
+    ss, vv = np.linspace(0, 1, ns + 1), np.linspace(0, 1, nv + 1)
+    g = [[point(s, v) for s in ss] for v in vv]
+    for j in range(nv):
+        for i in range(ns):
+            k = shade((ss[i] + ss[i + 1]) / 2, (vv[j] + vv[j + 1]) / 2)
+            c = ramp[int(np.clip(k * len(ramp), 0, len(ramp) - 1))]
+            d.polygon([g[j][i], g[j][i + 1], g[j + 1][i + 1], g[j + 1][i]], fill=c, outline=c)
+
+
 def hero(kind, H_, phase=0.0, amp=.36, facing_right=False, arms_back=0.0):
     """Claude (Morpheus) o Lucas (Neo) de perfil, caminando hacia la izquierda. Dibujado a 4x y reducido."""
-    st = HERO_STYLE[kind]
+    st, wd = HERO_STYLE[kind], WARDROBE[kind]
+    ramp, lin, metal = wd["ramp"], wd["lining"], wd["metal"]
+    old = kind == "morpheus"
     S_ = 4                                                    # supermuestreo sobre la resolución final (HR x)
     Hs = H_ * HR * S_
-    pad_top = int(.12 * Hs)                                   # lugar para el pelo / la chispa
-    Wc = int(.62 * Hs)
+    pad_top = int(.12 * Hs)
+    Wc = int(HERO_CW * Hs)
     img = Image.new("RGBA", (Wc, int(Hs + pad_top + .1 * Hs)), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     cx = Wc * .5
-    Y = lambda f: pad_top + f * Hs                            # alto relativo desde la coronilla
-    X = lambda f: cx + f * Hs                                 # + atrás, - adelante (mira a la izquierda)
+    px = lambda f: max(1, int(round(f * Hs)))
+    dark = lambda c, f=.7: tuple(int(min(255, v * f)) for v in c)
     # --- marcha: muslo, rodilla, tobillo
-    hip_y = Y(.52)
     th_l, sh_l = .205 * Hs, .225 * Hs
     legs = gait_legs(phase, th_l + sh_l, amp)
-    ext = [th_l * np.cos(t) + sh_l * np.cos(t - k) for t, k in legs]
-    drop = (th_l + sh_l) - max(ext)
-    hip_y += drop
-    Yd = lambda f: Y(f) + drop                                # el cuerpo baja con el paso
+    drop = (th_l + sh_l) - max(th_l * np.cos(t) + sh_l * np.cos(t - k) for t, k in legs)
+    hip_y = pad_top + .52 * Hs + drop
+    Yd = lambda f: pad_top + f * Hs + drop                    # alto desde la coronilla; el cuerpo baja con el paso
+    XL = lambda f, yf: cx + f * Hs - (.52 - yf) * Hs * np.tan(st["lean"])   # + atrás, - adelante, con la inclinación
+    Q = lambda x, y: (XL(x, y), Yd(y))
+    line = lambda pts, col, w=.006: d.line([Q(*p) for p in pts], fill=col, width=px(w), joint="curve")
     pts = []
     for t, k in legs:
         kx, ky = cx - th_l * np.sin(t), hip_y + th_l * np.cos(t)
-        ax, ay = kx - sh_l * np.sin(t - k), ky + sh_l * np.cos(t - k)
-        pts.append(((kx, ky), (ax, ay), t, k))
-    dark = lambda c, f=.7: tuple(int(v * f) for v in c)
+        pts.append(((kx, ky), (kx - sh_l * np.sin(t - k), ky + sh_l * np.cos(t - k)), t, k))
 
-    def leg(i, shade):
+    def leg(i, sh):
         (kx, ky), (ax, ay), t, k = pts[i]
-        pc = dark(st["pants"], shade)
-        _seg(d, (cx, hip_y), (kx, ky), .095 * Hs, .075 * Hs, pc)
-        _seg(d, (kx, ky), (ax, ay), .072 * Hs, .058 * Hs, pc)
-        # bota: caña + pie con punta hacia adelante y suela gruesa
-        bc, bh = dark(st["boot"], shade), dark(st["boot_hi"], shade)
-        bx0, by0 = kx + (ax - kx) * .55, ky + (ay - ky) * .55
-        _seg(d, (bx0, by0), (ax, ay), .074 * Hs, .07 * Hs, bc)
+        pc, bc, bh = dark(st["pants"], sh), dark(st["boot"], sh), dark(st["boot_hi"], sh)
+        _seg(d, (cx, hip_y), (kx, ky), .1 * Hs, .076 * Hs, pc)
+        _seg(d, (kx, ky), (ax, ay), .074 * Hs, .056 * Hs, pc)
+        d.line([(cx - .03 * Hs, hip_y), (kx - .026 * Hs, ky), (kx + (ax - kx) * .4 - .024 * Hs, ky + (ay - ky) * .4)],
+               fill=dark(st["pants"], 1.9 * sh), width=px(.007))                       # raya del pantalón
+        for q in (-.02, .008):                                                         # pliegues de la rodilla
+            d.line([(kx - .03 * Hs, ky + q * Hs), (kx + .02 * Hs, ky + (q + .016) * Hs)], fill=dark(pc, .55), width=px(.005))
+        # bota alta: caña con vuelta, correas con hebilla, empeine curvo y taco
+        at = lambda q, o: (kx + (ax - kx) * q + o * Hs, ky + (ay - ky) * q)
+        _poly(d, [at(.4, -.043), at(.4, .04), at(1, .034), at(1, -.034)], bc)
+        d.line([at(.41, -.043), at(.41, .04)], fill=bh, width=px(.008))
+        d.line([at(.45, -.03), at(.95, -.024)], fill=bh, width=px(.006))
         toe = max(0.0, k - .25) * .05 * Hs
-        foot = [(ax + .035 * Hs, ay - .02 * Hs), (ax - .03 * Hs, ay - .03 * Hs), (ax - .115 * Hs, ay + .01 * Hs + toe),
-                (ax - .12 * Hs, ay + .045 * Hs + toe), (ax + .04 * Hs, ay + .045 * Hs)]
-        _poly(d, foot, bc)
-        d.line([(ax - .12 * Hs, ay + .045 * Hs + toe), (ax + .04 * Hs, ay + .045 * Hs)], fill=(58, 58, 60), width=int(.016 * Hs))
-        d.line([(ax - .09 * Hs, ay - .005 * Hs + toe * .6), (ax - .02 * Hs, ay - .028 * Hs)], fill=bh, width=max(1, int(.008 * Hs)))
-        for q in (.3, .62):                                    # correas de la caña
-            sxx, syy = bx0 + (ax - bx0) * q, by0 + (ay - by0) * q
-            d.line([(sxx - .036 * Hs, syy), (sxx + .034 * Hs, syy + .004 * Hs)], fill=dark(bh, .7), width=max(1, int(.007 * Hs)))
-            d.rectangle([sxx - .034 * Hs, syy - .006 * Hs, sxx - .02 * Hs, syy + .008 * Hs], fill=dark((150, 152, 150), shade))
+        F_ = lambda x, y, lift=0.0: (ax + x * .8 * Hs, ay + y * Hs + toe * lift)
+        _poly(d, _smooth([F_(.036, -.03), F_(-.034, -.03), F_(-.075, -.004, .6), F_(-.118, .016, 1), F_(-.124, .036, 1), F_(.036, .036)], 6), bc)
+        _poly(d, [F_(-.124, .034, 1), F_(-.05, .036, .5), F_(-.02, .03), F_(.038, .03), F_(.038, .05), F_(-.012, .05), F_(-.018, .042),
+                  F_(-.124, .05, 1)], dark((40, 40, 42), sh))                          # suela y taco
+        d.line([F_(-.108, .012, 1), F_(-.07, -.006, .6), F_(-.034, -.024)], fill=bh, width=px(.007))
+        for q in (.62, .82):
+            d.line([at(q, -.04), at(q, .038)], fill=dark(bh, .62), width=px(.009))
+            bx, by = at(q, -.02)
+            d.rectangle([bx - .008 * Hs, by - .009 * Hs, bx + .008 * Hs, by + .009 * Hs], outline=dark(metal, sh * .85), width=px(.004))
 
-    lean = st["lean"]
-    XL = lambda f, yf: X(f) - (.52 - yf) * Hs * np.tan(lean)  # el torso se inclina como bloque desde la cadera
+    mv = float(np.clip(amp / .3, 0, 1))                       # 0 quieto .. 1 caminando
+    w2 = 2 * np.pi * 2 * phase                                # el tapado ondea una vez por paso
+    near_x = (pts[0][1][0] - cx) / Hs                         # tobillo cercano: empuja la abertura
 
-    def arm(alpha, col, hi, skin_c):
-        sx, sy = XL(.005, .205), Yd(.205)
-        up_l, fo_l = .165 * Hs, .15 * Hs
+    def skirt(far):
+        """Faldón: far = lado de atrás, del que se ve el forro."""
+        o = .55 if far else 0.0
+        tr = (wd["trail"] + .035 * np.sin(w2 + o)) * mv + (.05 if far else 0) * mv + .012
+        edge = -.085 - .02 * mv if far else -.01 + .30 * near_x * mv + (0 if mv > .3 else -.055)
+
+        def point(s, v):
+            xf = -.075 * (1 - v) + edge * v - .014 * np.sin(np.pi * v)
+            xb = wd["waist"] + wd["flare"] * v + tr * v ** 1.7 + .026 * mv * v * np.sin(w2 + o - 5.2 * v)
+            fold = .007 * v * np.sin(2 * np.pi * (4 * s) + w2 * .5 * 2)
+            hem = (.905 if old else .895) - .075 * mv * s ** 1.6 + v * .011 * np.sin(2 * np.pi * 2.5 * s - w2 + o) * (.35 + .65 * mv)
+            y = .425 + (hem - .425) * v
+            return XL(xf + (xb - xf) * s + fold, min(y, .52)), Yd(y)
+
+        def shade(s, v):
+            c = np.cos(2 * np.pi * (3.6 * s ** .85 - .28 * v * (1 - s)) + .5 * np.sin(w2 + 2 * s) * mv)
+            if far:
+                return .34 + .26 * c - .22 * (1 - v) + .1 * s
+            k = .25 + .13 * c + .5 * max(0.0, c) ** 5 * (.25 + .75 * np.sin(np.pi * min(1, v * .85 + .12))) - .1 * s * (1 - v)
+            if wd["croc"]:                                    # cuero grabado: escamas apenas marcadas
+                k += .07 if (int(s * 26) + int(v * 22)) % 2 and k > .2 else 0
+            return k - (.12 if v > .965 else 0)
+
+        _cloth(d, point, shade, lin if far else ramp, 78 if wd["croc"] else 60, 44)
+        edge_l = [point(0, v) for v in np.linspace(0, 1, 24)]
+        hem_l = [point(s, .985) for s in np.linspace(0, 1, 40)]
+        if not far:
+            d.line(edge_l, fill=ramp[5], width=px(.009), joint="curve")                # vista delantera
+            d.line([(x + .018 * Hs, y) for x, y in edge_l[2:]], fill=ramp[1], width=px(.004), joint="curve")   # pespunte
+            d.line([point(1, v) for v in np.linspace(.05, 1, 24)], fill=ramp[3], width=px(.006), joint="curve")
+        d.line(hem_l, fill=(lin[4] if far else ramp[4]), width=px(.005), joint="curve")
+
+    def arm(alpha, k_, skin_c):
+        tone = lambda i: dark(ramp[i], k_)
         kb = arms_back
+        sx, sy = XL(.012, .21), Yd(.21)
+        up_l, fo_l = .16 * Hs, .15 * Hs
         alpha = alpha * (1 - kb) - .5 * kb                     # el brazo se lleva hacia atrás
         ex, ey = sx - up_l * np.sin(alpha), sy + up_l * np.cos(alpha)
-        beta = (alpha + .3) * (1 - kb) + (-.12) * kb           # el antebrazo baja: manos tomadas en la espalda
+        beta = (alpha + .3) * (1 - kb) + (-.12) * kb
         hx_, hy_ = ex - fo_l * np.sin(beta), ey + fo_l * np.cos(beta)
-        _seg(d, (sx, sy), (ex, ey), .112 * Hs, .082 * Hs, col)
-        _seg(d, (ex, ey), (hx_, hy_), .08 * Hs, .06 * Hs, col)
-        d.line([(sx - .03 * Hs, sy + .02 * Hs), (ex - .028 * Hs, ey)], fill=hi, width=max(1, int(.01 * Hs)))
-        # pliegues del codo, puño de la manga y mano cerrada
-        px_ = lambda f: max(1, int(f * Hs))
-        for q in (-.02, .012):
-            d.line([(ex - .03 * Hs, ey + q * Hs), (ex + .012 * Hs, ey + (q + .014) * Hs)], fill=hi if q < 0 else dark(col, .6), width=px_(.005))
-        d.line([(sx + .034 * Hs, sy + .03 * Hs), (ex + .03 * Hs, ey)], fill=dark(col, .55), width=px_(.01))
-        ux, uy = -np.sin(beta), np.cos(beta)                   # dirección del antebrazo
-        at = lambda al, ac: (hx_ + (ux * al - uy * ac) * Hs, hy_ + (uy * al + ux * ac) * Hs)   # ac < 0: atrás
-        _poly(d, [at(-.018, -.034), at(-.018, .034), at(.006, .034), at(.006, -.034)], dark(col, .7))
-        d.line([at(-.018, -.034), at(-.018, .034)], fill=hi, width=px_(.005))
+        # manga en capas: sombra, cuero, luz (la luz viene de adelante y arriba)
+        for off, w0, w1, w2_, i in ((0, .118, .086, .068, 1), (-.008, .094, .064, .05, 2), (-.02, .05, .034, .028, 3)):
+            o_ = off * Hs
+            _seg(d, (sx + o_, sy), (ex + o_, ey), w0 * Hs, w1 * Hs, tone(i))
+            _seg(d, (ex + o_, ey), (hx_ + o_, hy_), w1 * Hs, w2_ * Hs, tone(i))
+        d.line([(sx - .036 * Hs, sy - .006 * Hs), (sx - .04 * Hs + (ex - sx) * .5, sy + (ey - sy) * .5), (ex - .03 * Hs, ey - .02 * Hs)],
+               fill=tone(5), width=px(.009), joint="curve")
+        for q, i in ((-.028, 4), (-.012, 0), (.004, 4), (.018, 0)):                    # arrugas del codo
+            d.arc([ex - .036 * Hs, ey + (q - .012) * Hs, ex + .034 * Hs, ey + (q + .02) * Hs], 20, 160, fill=tone(i), width=px(.005))
+        ux, uy = -np.sin(beta), np.cos(beta)
+        at = lambda al, ac: (hx_ + (ux * al - uy * ac) * Hs, hy_ + (uy * al + ux * ac) * Hs)   # ac > 0: adelante
+        # mano cerrada
         _poly(d, [at(.004, -.022), at(.004, .024), at(.022, .032), at(.046, .03), at(.056, .012), at(.054, -.014), at(.034, -.026)], skin_c)
-        for q in (.026, .038):                                # nudillos
-            d.line([at(q, .03), at(q + .002, .008)], fill=dark(skin_c, .62), width=px_(.004))
-        d.line([at(.014, .006), at(.03, -.004), at(.046, .002)], fill=dark(skin_c, .72), width=px_(.006))   # pulgar
+        for q in (.026, .038):
+            d.line([at(q, .03), at(q + .002, .008)], fill=dark(skin_c, .62), width=px(.004))
+        d.line([at(.014, .006), at(.03, -.004), at(.046, .002)], fill=dark(skin_c, .72), width=px(.006))
+        # puño ancho dado vuelta, con vivo de forro y gemelo
+        _poly(d, [at(-.05, -.04), at(-.05, .04), at(.008, .044), at(.008, -.042)], tone(2))
+        _poly(d, [at(-.05, .012), at(-.05, .04), at(.008, .044), at(.008, .016)], tone(4))
+        d.line([at(-.05, -.04), at(-.05, .04)], fill=tone(5), width=px(.006))
+        d.line([at(.006, -.042), at(.006, .044)], fill=dark(lin[3], k_), width=px(.009))
+        cxx, cyy = at(-.022, -.012)
+        d.ellipse([cxx - .007 * Hs, cyy - .007 * Hs, cxx + .007 * Hs, cyy + .007 * Hs], fill=dark(metal, k_))
 
-    coat, coat_hi = st["coat"], st["coat_hi"]
     a_near = -legs[0][0] * st["arm"]
-    hem_y = Yd(st["hem"])
-    ank = [pts[0][1][0], pts[1][1][0]]
-    front = 0 if ank[0] < ank[1] else 1                       # la pierna que va adelante (x menor)
-    back = 1 - front
-    shade = {0: 1.0, 1: .72}                                  # 0 = pierna cercana, 1 = lejana
-    # brazo lejano y pierna de atrás (queda dentro del tapado)
-    arm(-a_near, dark(coat, .6), dark(coat_hi, .6), st["skin_sh"])
-    leg(back, shade[back])
-    # el tapado: una sola pieza que cae detrás de la pierna trasera y se arrastra como capa
-    fl = st["flare"] * Hs
-    trail = (.06 + .03 * np.sin(2 * np.pi * phase) ** 2) * Hs
-    hem_front_x = (ank[front] + ank[back]) / 2 + .015 * Hs
-    skirt = [(XL(-.07, .43), Yd(.43)), (XL(.085, .43), Yd(.43)), (ank[back] + .07 * Hs + fl + trail, hem_y - .012 * Hs),
-             (hem_front_x, hem_y + .008 * Hs)]
-    _poly(d, skirt, coat)
-    for f_ in (.3, .55, .78):                                 # reflejos alargados del cuero
-        p0_ = (skirt[0][0] + (skirt[1][0] - skirt[0][0]) * f_, skirt[0][1])
-        p1_ = (skirt[3][0] + (skirt[2][0] - skirt[3][0]) * f_, skirt[3][1])
-        d.line([(p0_[0] + (p1_[0] - p0_[0]) * .1, p0_[1] + (p1_[1] - p0_[1]) * .1),
-                (p0_[0] + (p1_[0] - p0_[0]) * .75, p0_[1] + (p1_[1] - p0_[1]) * .75)],
-               fill=dark(coat_hi, .5 if f_ != .55 else .7), width=max(1, int(.01 * Hs)))
-    d.line([skirt[3], skirt[2]], fill=dark(coat, .7), width=max(1, int(.01 * Hs)))          # ruedo
-    d.line([skirt[0], skirt[3]], fill=dark(coat_hi, .8), width=max(1, int(.01 * Hs)))       # canto de la abertura
-    # la pierna que avanza sale por la abertura del tapado
-    leg(front, shade[front])
-    torso = [(XL(-.04, .16), Yd(.16)), (XL(.06, .162), Yd(.162)), (XL(.096, .195), Yd(.195)), (XL(.104, .27), Yd(.27)),
-             (XL(.082, .45), Yd(.45)), (XL(-.085, .45), Yd(.45)), (XL(-.112, .3), Yd(.3)), (XL(-.106, .215), Yd(.215))]
-    _poly(d, torso, coat)
-    d.line([(XL(.075, .2), Yd(.2)), (XL(.075, .44), Yd(.44))], fill=dark(coat, .7), width=max(1, int(.016 * Hs)))
-    d.line([(XL(.035, .2), Yd(.2)), (XL(.045, .42), Yd(.42))], fill=dark(coat_hi, .55), width=max(1, int(.01 * Hs)))
-    inner = [(XL(-.07, .17), Yd(.17)), (XL(-.03, .17), Yd(.17)), (XL(-.045, .44), Yd(.44)), (XL(-.085, .44), Yd(.44)),
-             (XL(-.095, .28), Yd(.28))]
-    _poly(d, inner, st["inner"])
-    d.line([(XL(-.088, .24), Yd(.24)), (XL(-.083, .42), Yd(.42))], fill=st["inner_hi"], width=max(1, int(.012 * Hs)))
-    if kind == "morpheus":                                                            # chaleco con botones y camisa
-        for yy in (.27, .32, .37, .42):
-            d.ellipse([XL(-.072, yy) - .008 * Hs, Yd(yy) - .008 * Hs, XL(-.072, yy) + .008 * Hs, Yd(yy) + .008 * Hs],
-                      fill=(206, 172, 96))
-        _poly(d, [(XL(-.07, .17), Yd(.17)), (XL(-.035, .17), Yd(.17)), (XL(-.055, .24), Yd(.24))], (40, 44, 46))
-    else:                                                                             # suéter: tejido
-        for yy in np.arange(.2, .44, .035):
-            d.line([(XL(-.09, yy), Yd(yy)), (XL(-.05, yy), Yd(yy))], fill=dark(st["inner"], .8), width=max(1, int(.006 * Hs)))
-    d.line([(XL(-.03, .17), Yd(.17)), (XL(-.045, .45), Yd(.45))], fill=coat_hi, width=max(1, int(.016 * Hs)))
-    if st["buttons"]:                                                                 # cruzado: doble fila
-        for yy in (.28, .34, .40):
-            for xx in (-.02, .015):
-                d.ellipse([XL(xx, yy) - .007 * Hs, Yd(yy) - .007 * Hs, XL(xx, yy) + .007 * Hs, Yd(yy) + .007 * Hs], fill=(14, 18, 16))
-    # panel delantero del tapado: angosto, va por delante de la pierna que avanza
-    fpanel = [(XL(-.09, .43), Yd(.43)), (XL(-.05, .43), Yd(.43)), (ank[front] - .012 * Hs, hem_y),
-              (ank[front] - .07 * Hs, hem_y + .006 * Hs)]
-    _poly(d, fpanel, coat)
-    d.line([fpanel[0], fpanel[3]], fill=coat_hi, width=max(1, int(.012 * Hs)))
-    arm(a_near, tuple(min(255, int(v * 1.15 + 6)) for v in coat), coat_hi, st["skin"])
-    if st["collar"] == "mao":
-        _poly(d, [(XL(-.035, .125), Yd(.125)), (XL(.045, .12), Yd(.12)), (XL(.06, .185), Yd(.185)), (XL(-.04, .185), Yd(.185))], coat)
-        d.line([(XL(-.035, .125), Yd(.125)), (XL(-.04, .185), Yd(.185))], fill=coat_hi, width=max(1, int(.012 * Hs)))
+    # ------------------------------ de atrás hacia adelante
+    arm(-a_near, .62, st["skin_sh"])
+    skirt(True)
+    leg(1, .7)
+    leg(0, 1.0)
+    skirt(False)
+    # torso: pecho y espalda con volumen, cintura entallada
+    yt = [.158, .19, .235, .3, .37, .43, .452]
+    fr = [-.045, -.088, -.112, -.112, -.094, -.078, -.08]
+    bk = [.058, .092, .108, .1, .082, wd["waist"], wd["waist"] + .006]
+
+    def tpoint(s, v):
+        y = .158 + (.452 - .158) * v
+        a_, b_ = np.interp(y, yt, fr), np.interp(y, yt, bk)
+        return Q(a_ + (b_ - a_) * s, y)
+
+    def tshade(s, v):
+        k = .2 + .24 * np.exp(-((s - .42) / .13) ** 2) + .13 * np.exp(-((s - .93) / .05) ** 2) - .1 * (s > .62) * (s < .88)
+        k += .1 * np.cos(2 * np.pi * (2.2 * s + 3.2 * v)) * np.clip((v - .55) * 2.4, 0, 1)   # frunces hacia la cintura
+        if wd["croc"]:
+            k += .06 if (int(s * 15) + int(v * 17)) % 2 and k > .2 else 0
+        return k
+    _cloth(d, tpoint, tshade, ramp, 46, 34)
+    dot = lambda x, y, r, c: d.ellipse([XL(x, y) - r * Hs, Yd(y) - r * Hs, XL(x, y) + r * Hs, Yd(y) + r * Hs], fill=c)
+    if old:
+        # chaleco bordó de satén con botones, camisa y corbata oscura, cadena de reloj
+        vest = [Q(-.05, .162), Q(-.02, .165), Q(-.028, .3), Q(-.042, .452), Q(-.08, .452), Q(-.095, .37), Q(-.112, .29), Q(-.109, .225), Q(-.088, .19)]
+        _poly(d, vest, lin[2])
+        _poly(d, [Q(-.088, .19), Q(-.109, .225), Q(-.112, .3), Q(-.095, .37), Q(-.08, .452), Q(-.07, .452), Q(-.084, .36), Q(-.098, .29), Q(-.094, .22)], lin[3])
+        for y0 in (.265, .325, .385):
+            line([(-.09, y0), (-.045, y0 + .028)], lin[1], .005)
+        _poly(d, [Q(-.05, .155), Q(-.022, .16), Q(-.05, .245), Q(-.1, .215), Q(-.085, .185)], (112, 116, 112))     # camisa
+        _poly(d, [Q(-.066, .172), Q(-.048, .176), Q(-.064, .25), Q(-.09, .235)], (18, 20, 22))                       # corbata
+        for yy in (.268, .308, .348, .388, .428):
+            dot(np.interp(yy, yt, fr) + .02, yy, .0075, metal)
+        line([(-.078, .35), (-.066, .378), (-.048, .384), (-.036, .366)], metal, .005)                              # cadena
+        # solapa ancha en pico, con filo brillante y ojal
+        lap = [Q(-.03, .155), Q(.03, .158), Q(.034, .215), Q(.056, .246), Q(.012, .262), Q(-.034, .405), Q(-.046, .4), Q(-.036, .27), Q(-.052, .2)]
+        _poly(d, lap, ramp[2])
+        _poly(d, [Q(-.03, .155), Q(-.052, .2), Q(-.036, .27), Q(-.046, .4), Q(-.03, .3), Q(-.014, .225)], ramp[3])
+        line([(.034, .215), (.056, .246), (.012, .262), (-.034, .405)], ramp[5], .007)
+        line([(-.052, .2), (.034, .215)], ramp[0], .006)
+        line([(-.052, .2), (-.036, .27), (-.046, .4)], ramp[5], .007)
     else:
-        _poly(d, [(XL(-.04, .16), Yd(.16)), (XL(.05, .15), Yd(.15)), (XL(.06, .2), Yd(.2)), (XL(-.06, .24), Yd(.24))],
-              dark(coat, 1.15))
-    # costura de hombro, bolsillo y presillas del tapado
-    thin = max(1, int(.005 * Hs))
-    d.line([(XL(.05, .175), Yd(.175)), (XL(.09, .235), Yd(.235))], fill=dark(coat_hi, .75), width=thin)
-    d.line([(XL(.05, .44), Yd(.44)), (XL(.082, .44), Yd(.44))], fill=dark(coat_hi, .8), width=thin)
-    d.line([(XL(.05, .456), Yd(.456)), (XL(.082, .456), Yd(.456))], fill=dark(coat_hi, .45), width=thin)
-    if kind == "morpheus":                                                            # la chispa de Claude en la solapa
-        claude_pin(d, XL(-.02, .225), Yd(.225), .026 * Hs)
-    neck_x, neck_y = XL(-.01, .165) / S_, Yd(.165) / S_                   # base del cuello (en píxeles finales)
-    collar_y = Yd(.12 if st["collar"] == "mao" else .15) / S_
+        # cierre cruzado con broches, canesú y paneles acolchados en el pecho
+        _poly(d, [Q(-.05, .16), Q(-.088, .19), Q(-.112, .24), Q(-.112, .3), Q(-.094, .37), Q(-.078, .43), Q(-.05, .43), Q(-.052, .3), Q(-.02, .18)], ramp[2])
+        _poly(d, [Q(-.088, .19), Q(-.112, .24), Q(-.112, .3), Q(-.094, .37), Q(-.082, .37), Q(-.098, .29), Q(-.096, .23)], ramp[4])
+        for y0 in (.225, .262, .299, .336, .373, .408):
+            line([(np.interp(y0, yt, fr) + .004, y0), (-.05, y0 + .012)], ramp[0], .005)
+            line([(np.interp(y0, yt, fr) + .004, y0 + .008), (-.052, y0 + .019)], ramp[4], .003)
+        line([(-.018, .175), (-.05, .3), (-.048, .43)], ramp[5], .009)
+        line([(-.006, .175), (-.038, .3), (-.036, .43)], ramp[0], .005)
+        for yy in (.215, .262, .309, .356, .403):
+            x_ = np.interp(yy, [.175, .3, .43], [-.018, -.05, -.048]) + .004
+            line([(x_ - .011, yy), (x_ + .013, yy + .003)], metal, .008)
+            line([(x_ - .011, yy + .006), (x_ + .013, yy + .009)], ramp[0], .003)
+    # cinturón con hebilla
+    line([(-.082, .437), (0, .444), (wd["waist"] + .004, .438)], ramp[0], .026)
+    line([(-.082, .428), (0, .435), (wd["waist"] + .004, .429)], ramp[4], .004)
+    bx, by = Q(-.06, .439)
+    d.rectangle([bx - .015 * Hs, by - .016 * Hs, bx + .015 * Hs, by + .016 * Hs], fill=dark(metal, .9))
+    d.rectangle([bx - .008 * Hs, by - .009 * Hs, bx + .008 * Hs, by + .009 * Hs], fill=ramp[0])
+    # bolsillo en diagonal con vivo
+    line([(.03, .475), (.062, .52)], ramp[0], .012); line([(.024, .478), (.056, .523)], ramp[5], .005)
+    arm(a_near, 1.0, st["skin"])
+    # hombrera estructurada
+    line([(-.03, .176), (.02, .163), (.066, .178), (.086, .206)], ramp[5], .007)
+    if not old:
+        _poly(d, [Q(-.046, .108), Q(.052, .1), Q(.066, .18), Q(-.052, .186)], ramp[2])        # cuello mao alto
+        _poly(d, [Q(-.046, .108), Q(-.028, .107), Q(-.032, .185), Q(-.052, .186)], ramp[4])
+        line([(-.046, .108), (.052, .1)], ramp[5], .007)
+        line([(-.05, .17), (.064, .164)], ramp[0], .005)
+        dot(-.04, .147, .008, metal)
+    else:
+        claude_pin(d, XL(-.034, .222), Yd(.222), .022 * Hs)
     out = _finish(img, int(Wc / S_), int(img.height / S_)).copy()
-    out = rim_light(out, coat_hi)
-    stamp_head(out, kind, neck_x, neck_y, collar_y)
+    out = rim_light(out, st["coat_hi"])
+    neck_x, neck_y = XL(-.01, .165) / S_, Yd(.165) / S_       # base del cuello (en píxeles finales)
+    stamp_head(out, kind, neck_x, neck_y, Yd(.152 if old else .1) / S_)
+    if old:                                                    # cuello levantado: abraza la nuca, por delante del pelo
+        img = Image.new("RGBA", img.size, (0, 0, 0, 0)); d = ImageDraw.Draw(img)
+        _poly(d, [Q(-.05, .2), Q(-.034, .16), Q(.0, .138), Q(.034, .112), Q(.066, .104), Q(.074, .14), Q(.072, .185), Q(.03, .186)], ramp[2])
+        _poly(d, [Q(.034, .112), Q(.066, .104), Q(.074, .14), Q(.072, .185), Q(.052, .186), Q(.054, .14)], ramp[1])
+        line([(-.05, .2), (-.034, .16), (0, .138), (.034, .112), (.066, .104)], ramp[5], .007)
+        line([(-.03, .19), (.0, .165), (.044, .15)], ramp[3], .005)
+        out.alpha_composite(_finish(img, out.width, out.height))
     # recortar abajo para que la suela toque el piso (la imagen termina en la suela)
     a = np.asarray(out)[..., 3] > 0
-    bottom = int(np.nonzero(a.any(1))[0].max()) + 1
-    out = out.crop((0, 0, out.width, bottom))
+    out = out.crop((0, 0, out.width, int(np.nonzero(a.any(1))[0].max()) + 1))
     if facing_right:
         out = out.transpose(Image.FLIP_LEFT_RIGHT)
     return out
 
 
+def hero_w(im):
+    """Ancho nominal (lógico) de un protagonista, sin el margen para el vuelo del tapado."""
+    return im.width / HR * HERO_BOX / HERO_CW
+
+
+def hero_frames(fn, A):
+    return [fn(i / HERO_N, A) for i in range(HERO_N)]
+
+
+for i_ in range(HERO_N):
+    a0_, a1_ = i_ / HERO_N * 100, (i_ + 1) / HERO_N * 100
+    WHEEL_CSS.append(f"@keyframes hw{i_}{{0%,100%{{opacity:0}}{a0_:.2f}%,{a1_ - .01:.2f}%{{opacity:1}}{min(a1_, 99.995):.3f}%{{opacity:0}}}}"
+                     if i_ else f"@keyframes hw0{{0%,{a1_ - .01:.2f}%{{opacity:1}}{a1_:.2f}%,100%{{opacity:0}}}}")
+
+
 def himage(im, x):
-    """Protagonista (a HR x) con los pies en FEET."""
-    return image(im, x, FEET + 1 - im.height / HR, res=HR)
+    """Protagonista (a HR x) con los pies en FEET; x: borde izquierdo de su ancho nominal."""
+    return image(im, x - (im.width / HR - hero_w(im)) / 2, FEET + 1 - im.height / HR, res=HR)
 
 
 def protagonist(frames, idle, ox, cyc, delay=0.0, idle_seq=None):
-    walk = "".join(f'<g opacity="{1 if i == 0 else 0}" style="animation:wk{i} {cyc:.3f}s {delay:.3f}s infinite steps(1)">'
+    walk = "".join(f'<g opacity="{1 if i == 0 else 0}" style="animation:hw{i} {cyc:.3f}s {delay:.3f}s infinite steps(1)">'
                    f'{himage(f, ox)}</g>' for i, f in enumerate(frames))
     if not idle_seq:
         return (f'<g style="{WALK_VIS}">{walk}</g>'
@@ -3251,10 +3362,10 @@ L_TURN, L_ARRIVE = F0 + 1.3, F0 + 4.3                     # Lucas se da vuelta /
 PH_C = round(PH * 1.05)
 A_c, cyc_c = gait_params(PH_C, NEAR_SPEED, cadence=1.3, amax=.5)
 A_p, cyc_p = gait_params(PH, NEAR_SPEED, cadence=1.0, amax=.5)
-cl = walk_frames(lambda ph, a: hero("morpheus", PH_C, ph, a), A_c)
+cl = hero_frames(lambda ph, a: hero("morpheus", PH_C, ph, a), A_c)
 cl_idle = hero("morpheus", PH_C, 0.0, .04, facing_right=True)
 cl_back = [hero("morpheus", PH_C, 0.0, .04, facing_right=True, arms_back=k) for k in (.25, .5, .75, 1.0)]
-lu = walk_frames(lambda ph, a: hero("neo", PH, ph, a), A_p)
+lu = hero_frames(lambda ph, a: hero("neo", PH, ph, a), A_p)
 lu_idle = hero("neo", PH, 0.0, .04)
 CLX, LUX = 98, 146
 # ============================================================ congelado: fundido a negro y lluvia de código
@@ -3346,7 +3457,7 @@ body.append(f'<g opacity="0" style="animation:rainvis {T}s infinite linear">{"".
 
 GRADE = "hero"
 HERO_START = len(body)
-body.append(f'<ellipse cx="{fnum(CLX + cl[0].width / HR / 2)}" cy="{FEET}" rx="8" ry="1.6" fill="#000" opacity=".22"/>')
+body.append(f'<ellipse cx="{fnum(CLX + hero_w(cl[0]) / 2)}" cy="{FEET}" rx="8" ry="1.6" fill="#000" opacity=".22"/>')
 _steps = np.linspace(ARMS0, ARMS1, len(cl_back) + 1)
 cl_seq = [((F0, ARMS0), cl_idle)] + [((a_, b_), im_) for a_, b_, im_ in zip(_steps, _steps[1:], cl_back[:-1])] \
     + [((_steps[-2], T), cl_back[-1])]
@@ -3365,12 +3476,12 @@ LAG = NEAR_SPEED * (F0 - T_STOP)                         # cuánto queda atrás 
 lu_stand_l = hero("neo", PH, 0.0, .04)                   # parado mirándola venir
 lu_stand_r = hero("neo", PH, 0.0, .04, facing_right=True)   # se da vuelta y la sigue con la mirada
 GAP = 7                                                  # distancia final entre los dos (px)
-TARGET = CLX + cl_idle.width / HR + GAP - LUX   # borde izq. de Lucas al llegar
+TARGET = CLX + hero_w(cl_idle) + GAP - LUX   # borde izq. de Lucas al llegar
 TARGET = TARGET - LUX * 0                                # (desplazamiento relativo a LUX)
 D_APPROACH = TARGET - (LUX + LAG) + LUX - LUX            # (negativo: camina hacia la izquierda)
-D_APPROACH = (CLX + cl_idle.width / HR + GAP) - (LUX + LAG)
+D_APPROACH = (CLX + hero_w(cl_idle) + GAP) - (LUX + LAG)
 A_ap, cyc_ap = gait_params(PH, abs(D_APPROACH) / (L_ARRIVE - L_TURN - .2), cadence=1.0, amax=.5)
-lu_approach = walk_frames(lambda ph, a: hero("neo", PH, ph, a), A_ap)
+lu_approach = hero_frames(lambda ph, a: hero("neo", PH, ph, a), A_ap)
 css.append(f"@keyframes lucx{{0%,{pct(T_STOP):.3f}%{{transform:translateX(0)}}{pct(F0):.3f}%,{pct(L_TURN + .2):.3f}%"
            f"{{transform:translateX({LAG:.2f}px)}}{pct(L_ARRIVE):.3f}%,100%{{transform:translateX({LAG + D_APPROACH:.2f}px)}}}}")
 css.append(f"@keyframes lwalk{{0%,{pct(T_STOP) - .001:.3f}%{{opacity:1}}{pct(T_STOP):.3f}%,100%{{opacity:0}}}}")
@@ -3381,11 +3492,11 @@ lface = window(L_ARRIVE, T)
 
 
 def frames_svg(frames, cyc, delay=0.0):
-    return "".join(f'<g opacity="{1 if i == 0 else 0}" style="animation:wk{i} {cyc:.3f}s {delay:.3f}s infinite steps(1)">'
+    return "".join(f'<g opacity="{1 if i == 0 else 0}" style="animation:hw{i} {cyc:.3f}s {delay:.3f}s infinite steps(1)">'
                    f'{himage(f, LUX)}</g>' for i, f in enumerate(frames))
 
 
-lucas_svg = (f'<ellipse cx="{fnum(LUX + lu[0].width / HR / 2)}" cy="{FEET}" rx="8" ry="1.6" fill="#000" opacity=".22"/>'
+lucas_svg = (f'<ellipse cx="{fnum(LUX + hero_w(lu[0]) / 2)}" cy="{FEET}" rx="8" ry="1.6" fill="#000" opacity=".22"/>'
              f'<g style="animation:lwalk {T}s infinite linear">{frames_svg(lu, cyc_p, -cyc_p * .4)}</g>'
              f'<g opacity="0" style="{lstand_l}">{himage(lu_stand_l, LUX)}</g>'
              f'<g opacity="0" style="{lstand_r}">{himage(lu_stand_r, LUX)}</g>'
