@@ -327,7 +327,7 @@ body.append(fog_layer(70, 112, 31, (98, 114, 122), .35, 90))
 
 # ============================================================ 6. edificios medios
 mid = np.zeros((H, W)); mid_rgb = np.zeros((H, W, 3)); flick = np.zeros((H, W, 4))
-WIN_WARM, WIN_CYAN = np.array([230, 150, 80]), np.array([120, 210, 230])
+WIN_WARM, WIN_CYAN = np.array([208, 164, 104]), np.array([132, 180, 196])
 
 
 def paint_building(m, base, light_dir_split=None):
@@ -347,8 +347,8 @@ def paint_building(m, base, light_dir_split=None):
     up = m & ~np.roll(m, 1, 0)
     left = m & ~np.roll(m, 1, 1)
     diag = m & ~np.roll(np.roll(m, 1, 0), 1, 1) & ~up
-    mid_rgb[left] = base + np.array([28, 16, 18])
-    mid_rgb[up | diag] = base + np.array([72, 36, 30])                   # bordes con luz del horizonte
+    mid_rgb[left] = base + np.array([14, 20, 24])
+    mid_rgb[up | diag] = base + np.array([36, 46, 52])                   # bordes con luz del horizonte
     mid[m] = 1
 
 
@@ -360,13 +360,13 @@ while x < 250:
     if x + bw > PYR_C - 26 and x < PYR_C + 26:   # delante de la pirámide: solo edificios bajos
         top = max(top, 88)
     kind = random.choice(KINDS)
-    base = np.array(random.choice([(14, 12, 20), (18, 15, 24), (12, 11, 17)]), float)
+    base = np.array(random.choice([(10, 14, 20), (13, 18, 25), (9, 12, 17)]), float)
     m = silhouette(kind, x, bw, top, flip=random.random() < .5)
     paint_building(m, base)
     ys, xs = np.nonzero(m)
     if random.random() < .35 and len(xs):                                # tira de luz vertical
         sx = int(np.median(xs))
-        col = random.choice([(70, 170, 190), (190, 70, 140), (200, 140, 70)])
+        col = random.choice([(84, 138, 152), (140, 62, 60), (176, 136, 84)])
         col_rows = np.nonzero(m[:, sx])[0]
         sel = col_rows[(col_rows > col_rows.min() + 3) & (col_rows < H - 6)]
         mid_rgb[sel, sx] = lerp(base, np.array(col), .55)
@@ -378,7 +378,7 @@ while x < 250:
         elif r < .125:
             mid_rgb[wy, wx] = lerp(base, WIN_CYAN, .6)
         elif r < .14:
-            flick[wy, wx] = (235, 170, 100, 255)
+            flick[wy, wx] = (212, 170, 112, 255)
     x += bw + random.randint(0, 3)
 
 # --- arcología piramidal (detrás de los edificios bajos, delante del resto)
@@ -390,21 +390,21 @@ for y in range(PYR_TOP, H):
 pyr[PYR_TOP - 12:PYR_TOP, PYR_C - 1:PYR_C + 1] = True                  # aguja
 pyr[PYR_TOP - 4:PYR_TOP, PYR_C - 2:PYR_C + 2] = True
 front = mid.astype(bool) & (yy >= 88)                                   # lo que queda delante
-pbase = np.array([20, 16, 26], float)
+pbase = np.array([14, 19, 27], float)
 saved = mid_rgb.copy(); saved_mid = mid.copy()
 paint_building(pyr, pbase, light_dir_split=PYR_C)
 for y in range(PYR_TOP, H):                                             # terrazas iluminadas
     if (y - PYR_TOP) % 5 == 0:
         xs = np.nonzero(pyr[y])[0]
-        mid_rgb[y, xs] = lerp(mid_rgb[y, xs], np.array([235, 140, 70]), np.where(xs < PYR_C, .55, .3)[:, None])
+        mid_rgb[y, xs] = lerp(mid_rgb[y, xs], np.array([150, 142, 120]), np.where(xs < PYR_C, .55, .3)[:, None])
     elif (y - PYR_TOP) % 5 == 2:                                        # bandas de ventanas
         for wx in np.nonzero(pyr[y])[0][1:-1:2]:
             r = random.random()
             if r < .3:
                 mid_rgb[y, wx] = lerp(mid_rgb[y, wx], WIN_WARM, random.uniform(.4, .8))
             elif r < .34:
-                flick[y, wx] = (235, 170, 100, 255)
-mid_rgb[PYR_TOP:H, PYR_C] = lerp(mid_rgb[PYR_TOP:H, PYR_C], np.array([120, 70, 60]), .5)  # arista central
+                flick[y, wx] = (212, 170, 112, 255)
+mid_rgb[PYR_TOP:H, PYR_C] = lerp(mid_rgb[PYR_TOP:H, PYR_C], np.array([80, 92, 98]), .5)  # arista central
 mid_rgb[front] = saved[front]; mid[front] = saved_mid[front]
 flick[front] = 0
 BILL = (PYR_C - 9, 52, 18, 30)
@@ -413,7 +413,7 @@ flick[by_ - 1:by_ + BILL[3] + 1, bx_ - 1:bx_ + BILL[2] + 1] = 0
 
 # bruma sobre la parte baja de los edificios
 hz = np.clip((yy - 88) / 40, 0, 1)[..., None]
-mid_rgb = lerp(mid_rgb, np.array([90, 46, 44]), hz * .55)
+mid_rgb = lerp(mid_rgb, np.array([38, 50, 58]), hz * .55)
 layer_mid = posterize(mid_rgb, 32, strength=8)
 body.append(image(rgba(layer_mid, mid * 255)))
 css.append("@keyframes wfl{0%,100%{opacity:1}40%{opacity:1}41%{opacity:.1}63%{opacity:.1}64%{opacity:1}}")
@@ -472,9 +472,9 @@ for i, (hi, lo) in enumerate(SCREENS):
                 f'{image(full.astype(np.uint8))}</g>')
 body.append(rect(bx - 1, by - 1, bw_ + 2, 1, "#0c0b12") + rect(bx - 1, by + bh_, bw_ + 2, 1, "#0c0b12"))
 
-body.append(rect(PYR_C - 1, PYR_TOP - 13, 2, 1, "#ff3048", ' style="animation:red 2.2s infinite steps(1)"'))
+body.append(rect(PYR_C - 1, PYR_TOP - 13, 2, 1, "#d23a44", ' style="animation:red 2.2s infinite steps(1)"'))
 body.append(flight(16, .55, 26, 4, False, .9))   # auto volador medio
-body.append(fog_layer(96, 128, 47, (120, 64, 64), .3, 60, rev=True))
+body.append(fog_layer(96, 128, 47, (62, 76, 86), .3, 60, rev=True))
 
 body.append(flight(12, .8, 19, 10, True, 1))      # auto volador cercano (pasa detrás del personaje)
 
@@ -482,23 +482,23 @@ body.append(flight(12, .8, 19, 10, True, 1))      # auto volador cercano (pasa d
 near = np.zeros((H, W)); near_rgb = np.zeros((H, W, 3))
 ROOF = 112
 near[ROOF:, :] = 1
-near_rgb[ROOF:, :] = (9, 9, 14)
-near_rgb[ROOF, :] = (74, 40, 40)            # borde con luz del horizonte
-near_rgb[ROOF + 1, :] = (30, 20, 26)
+near_rgb[ROOF:, :] = (7, 10, 14)
+near_rgb[ROOF, :] = (58, 68, 74)            # borde con luz del horizonte
+near_rgb[ROOF + 1, :] = (20, 26, 32)
 for px in range(4, 236, 14):                # baranda
-    near[ROOF - 9:ROOF, px] = 1; near_rgb[ROOF - 9:ROOF, px] = (16, 14, 20)
-near[ROOF - 9, 0:236] = 1; near_rgb[ROOF - 9, 0:236] = (52, 32, 36)
-near[ROOF - 5, 0:236] = 1; near_rgb[ROOF - 5, 0:236] = (20, 16, 22)
+    near[ROOF - 9:ROOF, px] = 1; near_rgb[ROOF - 9:ROOF, px] = (12, 16, 21)
+near[ROOF - 9, 0:236] = 1; near_rgb[ROOF - 9, 0:236] = (40, 50, 56)
+near[ROOF - 5, 0:236] = 1; near_rgb[ROOF - 5, 0:236] = (15, 20, 26)
 # equipos de aire y antena en la azotea
-near[ROOF - 7:ROOF, 196:212] = 1; near_rgb[ROOF - 7:ROOF, 196:212] = (14, 13, 19)
-near_rgb[ROOF - 7, 196:212] = (60, 34, 36)
-near[ROOF - 26:ROOF, 34] = 1; near_rgb[ROOF - 26:ROOF, 34] = (14, 13, 19)
+near[ROOF - 7:ROOF, 196:212] = 1; near_rgb[ROOF - 7:ROOF, 196:212] = (11, 15, 20)
+near_rgb[ROOF - 7, 196:212] = (46, 56, 62)
+near[ROOF - 26:ROOF, 34] = 1; near_rgb[ROOF - 26:ROOF, 34] = (11, 15, 20)
 for ry in range(ROOF + 4, H, 3):            # charcos que reflejan
     for rx in range(0, 240, 5):
         if random.random() < .18:
-            near_rgb[ry, rx:rx + random.randint(2, 6)] = random.choice([(50, 26, 40), (24, 46, 56), (70, 40, 30)])
+            near_rgb[ry, rx:rx + random.randint(2, 6)] = random.choice([(28, 38, 46), (24, 44, 52), (62, 52, 38)])
 body.append(image(rgba(near_rgb, near * 255)))
-body.append(rect(34, ROOF - 27, 1, 1, "#ff3048", ' style="animation:red 1.8s infinite steps(1)"'))
+body.append(rect(34, ROOF - 27, 1, 1, "#d23a44", ' style="animation:red 1.8s infinite steps(1)"'))
 
 # ============================================================ 9. el personaje (tu avatar)
 cut = Image.open(ROOT / "assets" / "avatar-cutout.png").convert("RGBA")
