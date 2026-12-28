@@ -573,12 +573,45 @@ def shot_void():
     return s + frames(17.5, 22.1, pmap(drop, range(n)))
 
 
+# ============================================================ toma 5: créditos en código verde
+GLYPH = {"A": "0E11111F111111", "B": "1E11111E11111E", "C": "0E11101010110E", "E": "1F10101E10101F", "F": "1F10101E101010", "G": "0E11101713110F", "H": "1111111F111111", "I": "0E04040404040E", "L": "1010101010101F", "M": "111B1515111111", "O": "0E11111111110E", "R": "1E11111E141211", "S": "0F10100E01011E", "T": "1F040404040404", "U": "1111111111110E", " ": "00000000000000",
+         "0": "0E11131519110E", "1": "040C040404040E", "2": "0E11010204081F", "3": "1F02040201110E", "4": "02060A121F0202", "5": "1F101E0101110E", "6": "0608101E11110E", "7": "1F010204080808", "8": "0E11110E11110E", "9": "0E11110F01020C"}
+
+
+def glyphs(txt, x, y, u):
+    o = ""
+    for ch in txt:
+        g = GLYPH[ch]
+        for j in range(7):
+            b = int(g[j * 2:j * 2 + 2], 16); o += "".join(f"M{x + i * u:g} {y + j * u:g}h{u:g}v{u:g}h-{u:g}z" for i in range(5) if b >> (4 - i) & 1)
+        x += 6 * u
+    return o
+
+
+def shot_credits():
+    r = random.Random(77); s = f'<rect width="{W}" height="{H}" fill="#020806"/>'; css.append("@keyframes dg{from{transform:translateY(-128px)}to{transform:translateY(0)}}")
+    for lay, (u, op, dur, n) in enumerate(((.5, .16, 14, 46), (.75, .2, 9, 24))):                       # columnas de cifras al fondo
+        g_ = np.zeros((H * R, W * R), bool); e = round(u * R)
+        for i in range(n):
+            x = i * W / n + r.uniform(0, 2); y0 = r.uniform(0, 128); m = r.randint(6, 18); t = "".join(r.choice("0123456789") for _ in range(m))
+            for j, ch in enumerate(t):
+                b = np.array([[int(GLYPH[ch][q * 2:q * 2 + 2], 16) >> (4 - c) & 1 for c in range(5)] for q in range(7)], bool).repeat(e, 0).repeat(e, 1); yi = np.arange(b.shape[0]) + int((y0 + j * u * 9) * R); x_ = int(x * R); b = b[:, :max(0, W * R - x_)]; g_[yi[:, None] % (H * R), x_ + np.arange(b.shape[1])] |= b
+        s += f'<g style="animation:dg {dur}s infinite linear"><g id="dg{lay}" opacity="{op}">{image(rgba(np.full(g_.shape + (3,), (63, 216, 132)), g_ * 255))}</g><use href="#dg{lay}" y="128"/></g>'
+    lines = (("TESTIGO", 1, 43), ("LUCAS HIMELFARB", 2, 58)); fr = []; n = 16; s += '<ellipse cx="160" cy="64" rx="120" ry="30" fill="url(#cg)"/>'
+    for i in range(n):
+        o = ""
+        for t, u, y in lines:
+            k = i / (n - 3) * (len(t) + 3) - 2; q = "".join(c if (j <= k or c == " ") else r.choice("0123456789") for j, c in enumerate(t)); o += glyphs(q, 160 - len(t) * 3 * u, y, u)
+        fr.append(f'<path d="{o}" fill="#9dffc4"/>')
+    return s + frames(22.9, 24.3, fr) + during(24.3, 26, fr[-1])
+
+
 # ============================================================ montaje
 css.append("@keyframes bk{0%,45%{opacity:.9}50%,100%{opacity:.08}}")
 for gid, c, op in (("red", "#ff4038", .9), ("cg", "#1f9a5c", .28)):
     defs.append(f'<radialGradient id="{gid}"><stop offset="0" stop-color="{c}" stop-opacity="{op}"/><stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>')
 defs.append('<radialGradient id="vig" cx=".5" cy=".5" r=".75"><stop offset=".5" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".6"/></radialGradient>')
-SHOTS = ((0, 8, shot_ledge), (8, 13, shot_fall), (13, 17.5, shot_witness), (17.5, 22.9, shot_void))
+SHOTS = ((0, 8, shot_ledge), (8, 13, shot_fall), (13, 17.5, shot_witness), (17.5, 22.9, shot_void), (22.9, 26, shot_credits))
 for t0, t1, make in SHOTS:
     body.append(during(t0, t1, make()))
 body.append(f'<rect width="{W}" height="{H}" fill="url(#vig)"/>')
