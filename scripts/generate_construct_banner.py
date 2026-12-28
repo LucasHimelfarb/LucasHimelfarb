@@ -1473,7 +1473,9 @@ for k, t0, t1 in sched:
 css.append("@keyframes ledscan{0%{transform:translateY(0)}100%{transform:translateY(22px)}}")
 scan = (f'<clipPath id="ledclip"><rect x="{lx0}" y="{ly0}" width="{led_w}" height="{led_h}"/></clipPath>')
 defs.append(scan)
-glow = (f'<ellipse cx="{lx0 + led_w / 2}" cy="{ly0 + led_h / 2}" rx="{led_w * .75}" ry="{led_h * 1.1}" fill="#ff2030" opacity=".10"/>')
+defs.append('<radialGradient id="ledg"><stop offset=".3" stop-color="#b8443c" stop-opacity=".3"/>'
+            '<stop offset="1" stop-color="#b8443c" stop-opacity="0"/></radialGradient>')
+glow = (f'<ellipse cx="{lx0 + led_w / 2}" cy="{ly0 + led_h / 2}" rx="{led_w * .8}" ry="{led_h * 1.2}" fill="url(#ledg)"/>')
 led_layer = (f'<g style="animation:walkvis {T}s infinite linear">{glow}{"".join(led_imgs)}'
              f'<g clip-path="url(#ledclip)"><rect x="{lx0}" y="{ly0 - 3}" width="{led_w}" height="2" fill="#fff" opacity=".10" '
              f'style="animation:ledscan 2.2s infinite linear"/></g></g>'
