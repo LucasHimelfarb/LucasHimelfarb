@@ -239,3 +239,129 @@ def shade(cam, boxes, haze=(18, 41, 46), dens=700., glow=(78, 92, 62), split=Fal
     s = cam["ss"]; box = lambda q: q.reshape(q.shape[0] // s, s, q.shape[1] // s, s, -1).mean((1, 3)); rgb, em, gr = box(rgb), box(em[..., None] * (1 - .6 * fog[..., None])), box(g[..., None].astype(float))[..., 0]
     src = rgb * em; r_ = cam["k"] / s; out = rgb + blur(src, 1.1 * r_) * .75 + blur(src, 4.5 * r_) * .9 + blur(src, 14 * r_) * .8
     return (out, gr > .5) if split else out
+
+
+# ============================================================ la Mayor: esqueleto, volumen y materiales
+unit = lambda v: np.asarray(v, float) / np.linalg.norm(v)
+SUIT, PLATE, SKIN, HAIR, BOOT, GLOVE, COAT, EYE, LIP, STRAP = range(10)
+MATS = np.array([(44, 54, 60), (62, 74, 78), (206, 170, 148), (40, 36, 58), (26, 30, 34), (34, 40, 46), (124, 108, 82), (18, 22, 30), (150, 84, 80), (24, 28, 32)], float)
+
+
+def pose(up=(0, 0, 1), fwd=(0, 1, 0), **limbs):
+    """Direcciones de cada hueso en ejes del cuerpo (derecha, arriba, adelante)."""
+    p = dict(up=unit(up), fwd=unit(fwd), head=(0, 1, 0), look=(0, 0, 1), chest=(0, 1, 0), ual=(-.3, -1, 0), fal=(-.1, -1, .15), uar=(.3, -1, 0), far=(.1, -1, .15), thl=(-.1, -1, .03), shl=(-.03, -1, -.05), thr=(.1, -1, .03), shr=(.03, -1, -.05), ftl=(-.15, -.25, 1), ftr=(.15, -.25, 1), hair=(0, -1, 0))
+    p.update(limbs); return {k: np.array(v, float) for k, v in p.items()}
+
+
+def mixpose(a, b, t):
+    return {k: unit(lerp(unit(a[k]), unit(b[k]), t)) for k in a}
+
+
+class Body(list):
+    """Lista de conos, más los ejes de la cara y del chaleco para pintar los detalles."""
+    face = vest = None
+
+
+def skeleton(p, coat=False):
+    """Conos redondeados (a, b, radio_a, radio_b, material) del cuerpo con traje táctico."""
+    U = unit(p["up"]); Fw = unit(p["fwd"] - U * (p["fwd"] @ U)); Rg = np.cross(Fw, U); B = np.stack([Rg, U, Fw]); L = lambda v: unit(v) @ B
+    ch = L(p["chest"]); hip = np.zeros(3); waist = hip + U * .13; chest = waist + ch * .2; neck = chest + ch * .17; hd = L(p["head"]); lk = L(p["look"]); lk = unit(lk - hd * (lk @ hd)); skull = neck + hd * .17
+    S = Body(); S.face = (skull, np.cross(lk, hd), hd, lk); S.vest = (chest, Rg, ch, Fw); add = lambda a, b, ra, rb, m: S.append((a, b, ra, rb, m))
+    add(hip - Rg * .05, hip + Rg * .05, .1, .1, SUIT); add(hip + U * .04, waist, .108, .108, SUIT); add(waist, chest, .11, .125, PLATE); add(chest - Rg * .06 + ch * .02, chest + Rg * .06 + ch * .02, .114, .114, PLATE)
+    S.yoke = (chest + ch * .115 - Rg * .13, chest + ch * .115 + Rg * .13); add(*S.yoke, .058, .058, SUIT); add(waist - Rg * .045 - U * .05, waist + Rg * .045 - U * .05, .104, .104, BOOT); add(neck - ch * .05, neck + hd * .08, .05, .045, SUIT)
+    add(skull - hd * .02 + lk * .012, skull + hd * .045 - lk * .012, .082, .092, SKIN); add(skull - hd * .075 + lk * .045, skull - hd * .03 + lk * .03, .036, .06, SKIN)
+    side = np.cross(lk, hd); m_ = min(1, np.linalg.norm(p["hair"])); hr = L(p["hair"]) * m_; sp = .3 + .75 * (1 - m_)
+    add(skull + hd * .045 - lk * .02, skull + hd * .02 - lk * .045, .108, .108, HAIR); add(skull + hd * .085 + lk * .05 - side * .03, skull + hd * .085 + lk * .05 + side * .03, .05, .05, HAIR)
+    r_ = random.Random(3)
+    for i in range(23):                                    # melena corta: mechones de sien a sien, por detrás
+        an = (i / 22 - .5) * 3.9; o = -lk * np.cos(an) + side * np.sin(an); a = skull + o * .07 + hd * (.03 + .02 * np.cos(an)); add(a, a + unit(hr + o * sp + hd * r_.uniform(-.12, .12)) * r_.uniform(.13, .19), .034, .007, HAIR)
+    for i in range(5):                                     # flequillo
+        a = skull + side * (i - 2) * .026 + hd * .085 + lk * .055; add(a, a - hd * r_.uniform(.03, .05) + lk * .028 + side * (i - 2) * .006, .024, .009, HAIR)
+    for s, ua, fa, th, sh, ft in ((-1, "ual", "fal", "thl", "shl", "ftl"), (1, "uar", "far", "thr", "shr", "ftr")):
+        a = chest + ch * .105 + Rg * s * .165; e = a + L(p[ua]) * .27; w = e + L(p[fa]) * .235; k = COAT if coat else SUIT; g = .022 if coat else 0
+        add(a, a + L(p[ua]) * .05, .066 + g, .062 + g, COAT if coat else PLATE); add(a, e, .054 + g, .043 + g, k); add(e, e + L(p[fa]) * .09, .044 + g, .045 + g, k); add(e + L(p[fa]) * .09, w, .045 + g, .032 + g * 1.3, k); add(w, w + L(p[fa]) * .085, .036, .028, GLOVE); add(w + L(p[fa]) * .085, w + L(p[fa]) * .14 + Fw * .015, .026, .014, GLOVE)
+        h = hip + Rg * s * .088 - U * .03; kn = h + L(p[th]) * .42; an = kn + L(p[sh]) * .4; sd = L(p[sh]); fd = L(p[ft]); add(h, h + L(p[th]) * .2, .092, .082, SUIT); add(h + L(p[th]) * .2, kn, .082, .06, SUIT); add(kn - L(p[th]) * .035, kn + sd * .02, .064, .06, PLATE); back = unit(np.cross(np.cross(sd, fd), sd))
+        add(kn, kn + sd * .12 - back * .012, .058, .06, SUIT); add(kn + sd * .12 - back * .012, kn + sd * .2, .06, .05, SUIT); add(kn + sd * .17, kn + sd * .19, .06, .06, STRAP); add(kn + sd * .19, an, .058, .043, BOOT); add(an + sd * .02, an + sd * .035 + fd * .15, .046, .03, BOOT)
+        if s > 0:
+            q = h + L(p[th]) * .16 + Rg * .085; add(q, q + L(p[th]) * .14, .03, .024, BOOT)                      # pistolera
+    return S
+
+
+def cones(P, S):
+    A, Bb = np.array([s[0] for s in S], F32), np.array([s[1] for s in S], F32); ra, rb = np.array([s[2] for s in S], F32), np.array([s[3] for s in S], F32)
+    ab = Bb - A; pa = P[:, None] - A[None]; t = np.clip((pa * ab).sum(-1) / np.maximum((ab * ab).sum(-1), 1e-9), 0, 1)
+    return np.sqrt(((pa - ab * t[..., None]) ** 2).sum(-1)) - (ra + (rb - ra) * t)
+
+
+def field(P, S, k=.016):
+    d = cones(P, S); m = d.min(1); return m - k * np.log(np.exp(-(d - m[:, None]) / k).sum(1)), d
+
+
+def render(S, view, size, px, extra=None, ss=2):
+    """Vista ortográfica. view: filas derecha/arriba/hacia-la-cámara. size (w, h) en metros, px píxeles por metro.
+    extra: nube de puntos (P, N, material) de la tela. Devuelve normal, material, profundidad y máscara, supermuestreados."""
+    face, vest = getattr(S, 'face', None), getattr(S, 'vest', None); n = px * ss; w, h = int(size[0] * px) * ss, int(size[1] * px) * ss; V = np.array(view, float); S = [(V @ a, V @ b, ra, rb, m) for a, b, ra, rb, m in S]
+    X, Y = np.meshgrid((np.arange(w) + .5) / n - size[0] / 2, size[1] / 2 - (np.arange(h) + .5) / n); Z = np.full((h, w), -9., F32); N = np.zeros((h, w, 3), F32); M = np.full((h, w), -1); near = np.zeros((h, w), bool)
+    for a, b, ra, rb, _ in S:                              # sólo rayos cerca de algún hueso
+        ab = b[:2] - a[:2]; t = np.clip(((X - a[0]) * ab[0] + (Y - a[1]) * ab[1]) / max(1e-9, ab @ ab), 0, 1); near |= np.hypot(X - a[0] - ab[0] * t, Y - a[1] - ab[1] * t) < max(ra, rb) + .02
+    q = np.nonzero(near)
+    if len(q[0]):
+        P = np.stack([X[q], Y[q], np.full(len(q[0]), 1.3)], -1).astype(F32); live = np.arange(len(P)); done = np.zeros(len(P), bool)
+        for _ in range(34):
+            d = field(P[live], S)[0]; P[live, 2] -= d * .92; hit = d < .0016; done[live[hit]] = True; live = live[~hit & (P[live, 2] > -1.4)]
+            if not len(live):
+                break
+        P = P[done]; q = (q[0][done], q[1][done]); e = .004; f0, d = field(P, S); g = np.stack([field(P + np.eye(3, dtype=F32)[i] * e, S)[0] - f0 for i in range(3)], -1); g /= np.linalg.norm(g, axis=-1, keepdims=True) + 1e-9
+        mt = np.array([s[4] for s in S])[d.argmin(1)]; Pw = P @ V; gw = g @ V
+        if face:                                           # rasgos: ojos, cejas y boca, en coordenadas de la cabeza
+            u, v = (Pw - face[0]) @ face[1], (Pw - face[0]) @ face[2]; fr = ((Pw - face[0]) @ face[3] > .03) & (mt == SKIN); au = np.abs(u); tl = .12 * (au - .034)
+            eye = ((au - .034) / .0165) ** 2 + ((v + .004 - tl) / .0075) ** 2 < 1; brow = (np.abs(v - .021 - tl) < .0035) & (np.abs(au - .036) < .019); mt = np.where(fr & (eye | brow), EYE, mt); mt = np.where(fr & ((u / .02) ** 2 + ((v + .066) / .0055) ** 2 < 1), LIP, mt)
+        if vest:                                           # chaleco: ribetes, cierre y bandas de carga
+            u, v, z = [(Pw - vest[0]) @ e_ for e_ in vest[1:]]; pl = mt == PLATE; body_ = pl & (np.abs(u) < .16); seam = (np.abs(v + .1) < .009) | (np.abs(v + .03) < .008) | (np.abs(v - .045) < .008) | ((np.abs(u) < .006) & (z > 0)) | (np.abs(np.abs(u) - .088) < .008); mt = np.where(body_ & seam, STRAP, mt)
+        fab = np.isin(mt, (SUIT, COAT, GLOVE)); wr = lambda f1, f2, f3: np.sin(Pw @ np.array(f1)) * .5 + np.sin(Pw @ np.array(f2) + 2.2 * np.sin(Pw @ np.array(f3)))      # arrugas de tela
+        gw = gw + (np.select([mt == COAT, fab], [.13, .06], 0))[:, None] * np.stack([wr((40, 25, 95), (-30, 60, 70), (22, 9, 31)), wr((25, -45, 85), (50, 20, -75), (13, 27, 19)), wr((60, 40, 50), (-45, 35, 90), (17, 21, 11))], -1)
+        hr_ = mt == HAIR
+        if face:
+            an = np.arctan2((Pw - face[0]) @ face[1], -(Pw - face[0]) @ face[3]); gw = gw + (hr_ * .3 * np.sin(an * 23 + 2 * np.sin(an * 7)))[:, None] * np.array(face[1])
+        g = gw @ V.T; g /= np.linalg.norm(g, axis=-1, keepdims=True) + 1e-9; Z[q] = P[:, 2]; N[q] = g; M[q] = mt
+    for Pc, Nc, mat in (extra or []):
+        c = Pc @ V.T; nn = Nc @ V.T; nn = nn * np.sign(nn[:, 2:] + 1e-9); i, j = np.round((size[1] / 2 - c[:, 1]) * n - .5).astype(int), np.round((c[:, 0] + size[0] / 2) * n - .5).astype(int); ok = (i >= 0) & (i < h) & (j >= 0) & (j < w); o = np.argsort(c[ok, 2]); i, j, z, nn = i[ok][o], j[ok][o], c[ok, 2][o], nn[ok][o]
+        Zc = np.full((h, w), -9., F32); Zc[i, j] = z; Nn = np.zeros((h, w, 3), F32); Nn[i, j] = nn; m = Zc > Z + .002; Z[m] = Zc[m]; N[m] = Nn[m]; M[m] = mat
+    return N, M, Z
+
+
+def paint(N, M, key=(-.5, .5, .5), kc=(150, 196, 190), low=(120, 150, 96), rimc=(150, 222, 206), amb=.42, rim=1.):
+    """Luz nocturna: relleno frío, resplandor de la ciudad desde abajo y contraluz en los bordes."""
+    base = MATS[np.maximum(M, 0)]; l_ = np.clip(N @ unit(key), 0, 1); b = np.clip(-N[..., 1] * .8 + .1, 0, 1); fr = np.clip(1 - N[..., 2], 0, 1) ** 2.6
+    sp = np.clip(N @ unit(np.array(key) + (0, 0, 1)), 0, 1) ** 24 * np.select([M == HAIR, M == PLATE, M == BOOT], [.8, .35, .5], 0)
+    c = base * (amb + 1.05 * l_[..., None] * np.array(kc) / 200 + .5 * b[..., None] * np.array(low) / 150) + sp[..., None] * np.array([70, 92, 92]) + (fr * rim)[..., None] * np.array(rimc, float) * .62
+    return c
+
+
+def down(a, ss=2):
+    return a.reshape(a.shape[0] // ss, ss, a.shape[1] // ss, ss, -1).mean((1, 3))
+
+
+def edges(Z, M):
+    """Línea oscura donde una parte tapa a otra: separa volúmenes como en la animación dibujada."""
+    e = np.zeros(Z.shape, bool)
+    for a in (0, 1):
+        for s in (-1, 1):
+            r_ = np.roll(Z, s, a); e |= (Z < r_ - .035) & (M >= 0) & (r_ > -5)
+    return e
+
+
+def sprite(S, view, size, px, extra=None, colors=40, **k):
+    N, M, Z = render(S, view, size, px, extra); c = paint(N, M, **k); c = np.where(edges(Z, M)[..., None], c * .45, c); m = M >= 0; a = down(m[..., None].astype(float))[..., 0]; c = down(c * m[..., None]) / np.maximum(a, .01)[..., None]
+    return posterize(c, colors, 4), a > .5, down(N * m[..., None]) / np.maximum(a, .01)[..., None], down(Z[..., None])[..., 0]
+
+
+def camo(c, a, N, bg, x, y, q, seed, tint=1.):
+    """Camuflaje termóptico. bg: fondo; x, y: esquina del sprite en píxeles; q: 0 visible .. 1 activo .. 2 se borra."""
+    h, w = a.shape; n = fbm(w, h, seed, base=5, octaves=3); n = (n - n.min()) / (n.max() - n.min() + 1e-9) * .8 + .2 * (np.arange(h)[:, None] / h); on = n < q * 1.05; band = (np.abs(n - q * 1.05) < 1.2 * np.hypot(*np.gradient(n))) & (q < 1)
+    s = 1 - smooth(1, 2, q) if q > 1 else 1.; yy, xx = np.mgrid[0:h, 0:w]; f = 15 * s
+    by, bx = np.clip(np.round(y + yy + N[..., 1] * f).astype(int), 0, bg.shape[0] - 1), np.clip(np.round(x + xx - N[..., 0] * f).astype(int), 0, bg.shape[1] - 1); r_ = bg[by, bx]
+    fr = np.clip(1 - np.abs(N[..., 2]), 0, 1) ** 2.2; hi = np.clip(N @ unit((-.5, .6, .6)), 0, 1) ** 14
+    r_ = r_ * (1 + .1 * s) + (fr * 78 * s * tint)[..., None] * np.array([.66, 1, .92]) + (hi * 70 * s * tint)[..., None] * np.array([.8, 1, .95])
+    out = np.where(on[..., None], r_, c); out = np.where(band[..., None], (128, 204, 178), out)
+    return np.clip(out, 0, 255), a
