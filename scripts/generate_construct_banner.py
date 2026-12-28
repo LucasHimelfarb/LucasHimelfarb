@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 W, H = 320, 128
 OUT_W, OUT_H = 800, 320
 S = 3                    # píxeles dibujados por píxel lógico (ver docstring)
+HR = 6                   # ídem para Claude y Lucas: el doble, se aprecia en pantallas retina
 SEED = 1999
 random.seed(SEED)
 rng = np.random.default_rng(SEED)
@@ -2924,26 +2925,121 @@ def claude_spark(size=13):
     return out
 
 
-LUCAS_HEAD = dict(skin=(212, 166, 134), hair=(52, 34, 22), hair_style="curly_big", shades=(28, 44, 56),
-                  frame=(186, 192, 196), frame_full=True, beard=(92, 64, 46), stubble=True)
-LUCAS_TRAITS = dict(nose=1.22, chin=.05, brow=2, glasses=None, style="curly_big", mustache=False, iris=(46, 30, 22))
-CLAUDE_HEAD = dict(skin=(198, 142, 108), hair=(176, 172, 166), hair_style="side", beard=(166, 162, 156),
-                   lens_tint=(217, 119, 87))
-CLAUDE_TRAITS = dict(nose=1.08, chin=.07, brow=2, glasses=(46, 38, 34), style="side", mustache=False, iris=(46, 30, 22))
+# Cabezas de los protagonistas: dibujo propio a HR x, con planos de luz (no usan head_patch, pensada para la multitud).
+HERO_HEAD = {
+    "neo": dict(skin=(208, 164, 134), hair=(48, 34, 26), hair_hi=(104, 76, 54), hair_sh=(24, 17, 14), brow=(34, 24, 19),
+                lens=(22, 30, 36), lens_hi=(112, 136, 146), frame=(118, 126, 130)),
+    "morpheus": dict(skin=(192, 144, 114), hair=(138, 138, 134), hair_hi=(196, 196, 190), hair_sh=(78, 80, 80), brow=(92, 90, 86),
+                     lens=(84, 46, 24), lens_hi=(206, 140, 84), frame=(30, 27, 26)),
+}
+
+
+def hero_head(kind, u):
+    """Perfil adusto y afeitado, mirando a la izquierda. u: píxeles finales por unidad de cabeza.
+    Devuelve (parche RGBA, x, y del centro del cráneo dentro del parche)."""
+    c = HERO_HEAD[kind]
+    K = 6                                                     # supermuestreo
+    wu, hu, ox, oy = 5.6, 6.6, 2.7, 3.0                       # lienzo y origen, en unidades
+    w_, h_ = int(wu * u), int(hu * u)
+    im = Image.new("RGBA", (w_ * K, h_ * K), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    k = u * K
+    P = lambda pts: [((x + ox) * k, (y + oy) * k) for x, y in pts]
+    poly = lambda pts, col: d.polygon(P(pts), fill=col)
+    ell = lambda x, y, rx, ry, col: d.ellipse(P([(x - rx, y - ry)])[0] + P([(x + rx, y + ry)])[0], fill=col)
+    line = lambda pts, col, w=.09: d.line(P(pts), fill=col, width=max(1, int(w * k)), joint="curve")
+    sk = c["skin"]
+    hi, sh, dp, dk = _sh(sk, 1.1, 8), _sh(sk, .8), _sh(sk, .62), _sh(sk, .44)
+    old = kind == "morpheus"
+    # cuello ancho, con el músculo marcado y la sombra de la mandíbula
+    poly([(-.62, .9), (.95, .5), (1.12, 3.3), (-.72, 3.3)], sh)
+    poly([(-.62, 1.2), (.7, .9), (.5, 1.75), (-.6, 2.05)], dp)
+    line([(.62, 1.1), (-.2, 2.9)], dp, .12)
+    ell(-.6, 2.15, .13, .2, sh)                                                      # nuez
+    # cráneo y perfil: arco superciliar saliente, nariz recta, labios finos, mentón cuadrado
+    ell(.12, -.35, 1.5, 1.66, sk)
+    prof = [(-.9, -1.75), (-1.2, -1.4), (-1.34, -.95), (-1.42, -.6), (-1.5, -.42), (-1.4, -.2), (-1.44, -.08), (-1.6, .2), (-1.82, .5),
+            (-1.8, .6), (-1.66, .68), (-1.46, .7), (-1.44, .8), (-1.54, .92), (-1.44, .99), (-1.5, 1.08), (-1.4, 1.2), (-1.42, 1.3),
+            (-1.54, 1.42), (-1.55, 1.66), (-1.4, 1.84), (-1.08, 1.9), (-.3, 1.66), (.42, 1.26), (.66, .8), (.8, 0), (.6, -1.6)]
+    poly(prof, sk)
+    poly([(-1.2, -1.4), (-1.34, -.95), (-1.44, -.56), (-1.1, -.6), (-.9, -1.4)], hi)     # frente
+    poly([(-1.44, -.08), (-1.6, .2), (-1.8, .5), (-1.62, .5), (-1.38, 0)], hi)           # caballete
+    poly([(-1.05, .28), (-.35, .16), (-.2, .4), (-.95, .52)], hi)                       # pómulo
+    poly([(-.95, .56), (-.15, .42), (.55, .5), (.42, 1.1), (-.35, 1.34), (-.72, 1.1)], _sh(sk, .91))   # mejilla hundida
+    poly([(-.5, .66), (.1, .54), (.3, .8), (-.22, 1.1)], _sh(sk, .85))
+    poly([(-1.08, 1.9), (-.3, 1.66), (.42, 1.26), (.6, .92), (.34, 1.05), (-.36, 1.44), (-1.1, 1.68)], _sh(sk, .72))   # filo de la mandíbula
+    line([(-1.02, 1.6), (-.36, 1.38), (.3, 1.02)], _sh(sk, .95), .07)
+    poly([(-1.52, 1.42), (-1.54, 1.62), (-1.36, 1.66), (-1.3, 1.44)], hi)                # mentón
+    poly([(-1.4, 1.2), (-1.42, 1.3), (-1.1, 1.3), (-1.12, 1.18)], dp)                    # bajo el labio
+    poly([(-1.78, .6), (-1.46, .7), (-1.3, .62), (-1.42, .5)], dp)                       # base de la nariz
+    line([(-1.32, .5), (-1.24, .62)], dk, .08)
+    line([(-1.2, .62), (-1.02, .84), (-1.02, 1.06)], sh if not old else dp, .08)        # surco
+    line([(-1.52, .955), (-1.2, .97), (-1.04, 1.04)], dk, .09)                          # boca cerrada, comisura hacia abajo
+    line([(-1.47, 1.06), (-1.24, 1.08)], _mix(sk, (120, 60, 56), .4), .07)
+    if old:                                                                                # líneas de la edad
+        line([(-1.22, -1.12), (-.7, -1.2)], sh, .06); line([(-1.28, -.88), (-.72, -.95)], sh, .06)
+        line([(-.62, .22), (-.34, .3)], dp, .06); line([(-.86, 1.1), (-.8, 1.36)], sh, .06)
+    # oreja
+    ell(.5, .06, .3, .47, sh); ell(.47, .02, .23, .38, sk); ell(.53, .04, .13, .26, dp)
+    line([(.36, .3), (.44, .46)], sk, .13)
+    # pelo
+    H_, HH, HS_ = c["hair"], c["hair_hi"], c["hair_sh"]
+    if old:                                                                                # canoso, corto y peinado hacia atrás
+        poly([(-1.18, -1.42), (-1.0, -1.86), (-.5, -2.16), (.2, -2.22), (.95, -1.98), (1.48, -1.35), (1.68, -.55), (1.56, .3),
+              (1.2, .95), (.9, 1.02), (.84, .3), (.78, -.3), (.42, -.52), (.16, -.5), (.12, .3), (-.06, .34), (-.1, -.55), (-.3, -1.08), (-.8, -1.34)], H_)
+        poly([(.78, -.3), (1.68, -.5), (1.56, .3), (1.2, .95), (.9, 1.02), (.84, .3)], HS_)
+        for j in range(8):                                                                # mechones marcados por el peine
+            t = j / 7
+            line([(-1.08 + .28 * t, -1.5 + .12 * t), (-.5 + .3 * t, -2.02 + .5 * t), (.35 + .2 * t, -2.06 + .72 * t), (1.36 - .1 * t, -1.2 + 1.0 * t)],
+                 _mix(H_, HH, .6) if j % 3 == 0 else _mix(H_, HS_, .55) if j % 3 == 2 else _sh(H_, 1.1), .07)
+    else:                                                                                  # rulos oscuros, laterales cortos
+        poly([(-.95, -1.35), (-.7, -1.95), (.3, -2.2), (1.1, -1.8), (1.6, -.9), (1.6, .2), (1.2, 1.0), (.92, 1.05), (.84, .3), (.78, -.35),
+              (.4, -.5), (.16, -.46), (.12, .36), (-.06, .4), (-.1, -.55), (-.35, -1.05)], HS_)
+        rh = random.Random(77)
+        curls = []
+        for a_ in np.linspace(-2.95, .35, 11):                                            # contorno
+            curls.append((.18 + 1.42 * np.cos(a_), -.72 + 1.5 * np.sin(a_), rh.uniform(.36, .52)))
+        for _ in range(20):
+            a_, r_ = rh.uniform(-3.05, .5), rh.uniform(.25, .95)
+            x, y = .2 + 1.4 * r_ * np.cos(a_), -.75 + 1.42 * r_ * np.sin(a_)
+            if y < np.interp(x, [-1.3, -.4, .1, .8, 1.5], [-1.25, -1.1, -.75, -.55, .5]):
+                curls.append((x, y, rh.uniform(.34, .5)))
+        curls += [(-1.12, -1.4, .36), (-.72, -1.2, .3), (-1.3, -1.12, .2)]               # caen sobre la frente
+        for x, y, r_ in curls:
+            ell(x, y, r_, r_ * .92, HS_); ell(x - .03, y - .04, r_ * .82, r_ * .76, H_)
+            bb = P([(x - r_ * .6, y - r_ * .6)])[0] + P([(x + r_ * .55, y + r_ * .5)])[0]
+            lit = max(0.0, min(1.0, (-.25 - y) / 1.6 + (.4 - x) * .18))
+            d.arc(bb, 185, 320, fill=_mix(H_, HH, .25 + .75 * lit), width=max(1, int(.11 * k)))
+            d.arc(bb, 20, 130, fill=HS_, width=max(1, int(.07 * k)))
+    # ceño: ceja baja e inclinada hacia la nariz, cuenca en sombra
+    poly([(-1.4, -.3), (-.72, -.42), (-.62, .12), (-1.34, .1)], dp)
+    poly([(-1.5, -.36), (-1.44, -.54), (-.7, -.74), (-.6, -.62), (-1.0, -.52)], c["brow"])
+    line([(-1.4, -.62), (-1.34, -.78)], dp, .07)
+    # anteojos: rectangulares de metal (Lucas) / ámbar de marco oscuro (Claude)
+    fr, ln_, lh_ = c["frame"], c["lens"], c["lens_hi"]
+    if old:
+        ell(-1.1, -.02, .47, .4, fr); ell(-1.1, -.02, .37, .3, ln_)
+        d.pieslice(P([(-1.47, -.32)])[0] + P([(-.73, .28)])[0], 195, 300, fill=_mix(ln_, lh_, .55))
+        line([(-1.3, .1), (-1.12, -.22)], lh_, .07)
+    else:
+        poly([(-1.68, -.38), (-.62, -.42), (-.58, .3), (-1.46, .34), (-1.62, .2)], fr)
+        poly([(-1.62, -.32), (-.67, -.36), (-.64, .24), (-1.44, .28), (-1.57, .17)], ln_)
+        poly([(-1.59, -.29), (-.7, -.33), (-.69, -.18), (-1.57, -.13)], _mix(ln_, lh_, .4))
+        line([(-1.3, .16), (-1.02, -.24)], lh_, .08); line([(-1.12, .16), (-.9, -.16)], _mix(ln_, lh_, .5), .05)
+    line([(-.64, -.24), (.42, -.2)], fr, .11)
+    return _finish(im, w_, h_), ox * u, oy * u
 
 
 def stamp_head(im, kind, neck_x, neck_y, collar_y):
-    """Cabeza de los protagonistas, a S x. neck_*: base del cuello; collar_y: borde de arriba del cuello del tapado."""
-    if kind == "morpheus":                                   # Claude: mentor canoso, barba prolija, anteojos ámbar
-        look_, traits_ = CLAUDE_HEAD, CLAUDE_TRAITS
-    else:                                                    # Lucas: rulos, anteojos rectangulares plateados, barba de días
-        look_, traits_ = LUCAS_HEAD, LUCAS_TRAITS
-    u_h = 2.03 * S
-    hx, hy = neck_x - .1 * u_h, neck_y - (1.95 if kind == "morpheus" else 2.4) * u_h   # el tapado de solapas deja ver menos cuello
-    d = ImageDraw.Draw(im)
-    d.rectangle([hx - .45 * u_h, hy + 1.0 * u_h, hx + .62 * u_h, collar_y + .5 * S], fill=_sh(look_["skin"], .8))   # cuello
-    patch, px0, py0 = head_patch(u_h, look_, hx, hy, traits=traits_)
-    paste_patch(im, patch, px0, py0)
+    """Cabeza de los protagonistas, a HR x. neck_*: base del cuello; collar_y: borde de arriba del cuello del tapado."""
+    u_h = 1.86 * HR
+    patch, ox, oy = hero_head(kind, u_h)
+    hx, hy = neck_x + .02 * u_h, neck_y - (2.5 if kind == "morpheus" else 2.65) * u_h
+    # el cuello se corta en el borde del tapado: la cabeza va detrás de la ropa
+    a = np.asarray(patch).copy()
+    y0 = int(round(hy - oy))
+    cut = max(0, int(round(collar_y + .012 * im.height)) - y0)
+    a[cut:, :, 3] = 0
+    paste_patch(im, Image.fromarray(a, "RGBA"), int(round(hx - ox)), y0)
 
 
 def claude_pin(d, cx_, cy_, r_):
@@ -2961,8 +3057,8 @@ def claude_pin(d, cx_, cy_, r_):
 def hero(kind, H_, phase=0.0, amp=.36, facing_right=False, arms_back=0.0):
     """Claude (Morpheus) o Lucas (Neo) de perfil, caminando hacia la izquierda. Dibujado a 4x y reducido."""
     st = HERO_STYLE[kind]
-    S_ = 4                                                    # supermuestreo sobre la resolución final (S x)
-    Hs = H_ * S * S_
+    S_ = 4                                                    # supermuestreo sobre la resolución final (HR x)
+    Hs = H_ * HR * S_
     pad_top = int(.12 * Hs)                                   # lugar para el pelo / la chispa
     Wc = int(.62 * Hs)
     img = Image.new("RGBA", (Wc, int(Hs + pad_top + .1 * Hs)), (0, 0, 0, 0))
@@ -3093,15 +3189,20 @@ def hero(kind, H_, phase=0.0, amp=.36, facing_right=False, arms_back=0.0):
     return out
 
 
+def himage(im, x):
+    """Protagonista (a HR x) con los pies en FEET."""
+    return image(im, x, FEET + 1 - im.height / HR, res=HR)
+
+
 def protagonist(frames, idle, ox, cyc, delay=0.0, idle_seq=None):
     walk = "".join(f'<g opacity="{1 if i == 0 else 0}" style="animation:wk{i} {cyc:.3f}s {delay:.3f}s infinite steps(1)">'
-                   f'{image(f, ox, FEET + 1 - lh(f))}</g>' for i, f in enumerate(frames))
+                   f'{himage(f, ox)}</g>' for i, f in enumerate(frames))
     if not idle_seq:
         return (f'<g style="{WALK_VIS}">{walk}</g>'
-                f'<g opacity="0" style="{FRZ_VIS}">{image(idle, ox, FEET + 1 - lh(idle))}</g>')
+                f'<g opacity="0" style="{FRZ_VIS}">{himage(idle, ox)}</g>')
     seq = ""
     for (t0, t1), im_ in idle_seq:                        # secuencia de poses durante el final
-        seq += f'<g opacity="0" style="{window(t0, t1)}">{image(im_, ox, FEET + 1 - lh(im_))}</g>'
+        seq += f'<g opacity="0" style="{window(t0, t1)}">{himage(im_, ox)}</g>'
     return f'<g style="{WALK_VIS}">{walk}</g>{seq}'
 
 
@@ -3211,7 +3312,7 @@ body.append(f'<g opacity="0" style="animation:rainvis {T}s infinite linear">{"".
 
 GRADE = "hero"
 HERO_START = len(body)
-body.append(f'<ellipse cx="{fnum(CLX + lw(cl[0]) / 2)}" cy="{FEET}" rx="8" ry="1.6" fill="#000" opacity=".22"/>')
+body.append(f'<ellipse cx="{fnum(CLX + cl[0].width / HR / 2)}" cy="{FEET}" rx="8" ry="1.6" fill="#000" opacity=".22"/>')
 _steps = np.linspace(ARMS0, ARMS1, len(cl_back) + 1)
 cl_seq = [((F0, ARMS0), cl_idle)] + [((a_, b_), im_) for a_, b_, im_ in zip(_steps, _steps[1:], cl_back[:-1])] \
     + [((_steps[-2], T), cl_back[-1])]
@@ -3230,10 +3331,10 @@ LAG = NEAR_SPEED * (F0 - T_STOP)                         # cuánto queda atrás 
 lu_stand_l = hero("neo", PH, 0.0, .04)                   # parado mirándola venir
 lu_stand_r = hero("neo", PH, 0.0, .04, facing_right=True)   # se da vuelta y la sigue con la mirada
 GAP = 7                                                  # distancia final entre los dos (px)
-TARGET = CLX + lw(cl_idle) + GAP - LUX   # borde izq. de Lucas al llegar
+TARGET = CLX + cl_idle.width / HR + GAP - LUX   # borde izq. de Lucas al llegar
 TARGET = TARGET - LUX * 0                                # (desplazamiento relativo a LUX)
 D_APPROACH = TARGET - (LUX + LAG) + LUX - LUX            # (negativo: camina hacia la izquierda)
-D_APPROACH = (CLX + lw(cl_idle) + GAP) - (LUX + LAG)
+D_APPROACH = (CLX + cl_idle.width / HR + GAP) - (LUX + LAG)
 A_ap, cyc_ap = gait_params(PH, abs(D_APPROACH) / (L_ARRIVE - L_TURN - .2), cadence=1.0, amax=.5)
 lu_approach = walk_frames(lambda ph, a: hero("neo", PH, ph, a), A_ap)
 css.append(f"@keyframes lucx{{0%,{pct(T_STOP):.3f}%{{transform:translateX(0)}}{pct(F0):.3f}%,{pct(L_TURN + .2):.3f}%"
@@ -3247,15 +3348,15 @@ lface = window(L_ARRIVE, T)
 
 def frames_svg(frames, cyc, delay=0.0):
     return "".join(f'<g opacity="{1 if i == 0 else 0}" style="animation:wk{i} {cyc:.3f}s {delay:.3f}s infinite steps(1)">'
-                   f'{image(f, LUX, FEET + 1 - lh(f))}</g>' for i, f in enumerate(frames))
+                   f'{himage(f, LUX)}</g>' for i, f in enumerate(frames))
 
 
-lucas_svg = (f'<ellipse cx="{fnum(LUX + lu[0].width / S / 2)}" cy="{FEET}" rx="8" ry="1.6" fill="#000" opacity=".22"/>'
+lucas_svg = (f'<ellipse cx="{fnum(LUX + lu[0].width / HR / 2)}" cy="{FEET}" rx="8" ry="1.6" fill="#000" opacity=".22"/>'
              f'<g style="animation:lwalk {T}s infinite linear">{frames_svg(lu, cyc_p, -cyc_p * .4)}</g>'
-             f'<g opacity="0" style="{lstand_l}">{image(lu_stand_l, LUX, FEET + 1 - lh(lu_stand_l))}</g>'
-             f'<g opacity="0" style="{lstand_r}">{image(lu_stand_r, LUX, FEET + 1 - lh(lu_stand_r))}</g>'
+             f'<g opacity="0" style="{lstand_l}">{himage(lu_stand_l, LUX)}</g>'
+             f'<g opacity="0" style="{lstand_r}">{himage(lu_stand_r, LUX)}</g>'
              f'<g opacity="0" style="{lapproach}">{frames_svg(lu_approach, cyc_ap)}</g>'
-             f'<g opacity="0" style="{lface}">{image(lu_stand_l, LUX, FEET + 1 - lh(lu_stand_l))}</g>'
+             f'<g opacity="0" style="{lface}">{himage(lu_stand_l, LUX)}</g>'
              )
 body.append(f'<g style="animation:lucx {T}s infinite linear">{lucas_svg}</g>')
 body[HERO_START:] = [f'<g opacity="0" style="animation:heroio {T}s infinite linear">{"".join(body[HERO_START:])}</g>']
