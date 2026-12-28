@@ -114,6 +114,7 @@ def _png_bytes(im, **kw):
 # ------------------------------------------------ gradación de color
 # Día nublado y verdoso, como la película: todo raster pasa por acá al incrustarse. Modos:
 #   scene: la ciudad (desaturada y oscura) | hero: protagonistas (suave, conserva la piel)
+#   crowd: los extras (apenas más vivos que la ciudad) | led: pantallas, que emiten luz
 #   red: la mujer del vestido, único color fuerte de la escena | keep: sin tocar (lluvia de código)
 GRADE = "scene"
 
@@ -129,6 +130,10 @@ def grade(rgb, mode):
         green = np.clip((g - np.maximum(r, b)) * 4, 0, 1)[..., None]
         blue = np.clip((b - np.maximum(r, g)) * 4, 0, 1)[..., None]
         keep, gamma, gain, tone = .74 - .2 * green - .14 * blue, 1.22, .86, .4
+    elif mode == "crowd":
+        keep, gamma, gain, tone = .72, 1.16, .92, .3
+    elif mode == "led":
+        keep, gamma, gain, tone = .95, 1.06, .97, .1
     elif mode == "hero":
         keep, gamma, gain, tone = .74, 1.12, .95, .25
     else:
@@ -142,7 +147,7 @@ def grade(rgb, mode):
 
 def graded(im):
     a = np.asarray(im.convert("RGBA")).copy()
-    a[..., :3] = np.round(grade(a[..., :3], GRADE))
+    a[..., :3] = np.round(grade(a[..., :3], im.info.get("grade", GRADE)))     # un raster puede traer su propio modo
     out = Image.fromarray(a, "RGBA")
     return out if im.mode == "RGBA" else out.convert("RGB")
 
@@ -151,6 +156,7 @@ def png_uri(im):
     """PNG embebido: prueba indexado (exacto si entra en 255 colores) y RGBA, y se queda con el más liviano.
     Con alfa parcial (brillos de la lluvia de código) el indexado lleva alfa por color."""
     im = graded(im)
+    im.info = {}
     cands = [_png_bytes(im)]
     p = to_palette(im)
     if p.mode == "P":
@@ -168,12 +174,12 @@ def fnum(v):
 
 def lw(im):
     """Ancho lógico de un sprite dibujado a S x."""
-    return im.width / S
+    return im.info.get("lw", im.width / im.info.get("res", S))
 
 
 def lh(im):
     """Alto lógico de un sprite dibujado a S x."""
-    return im.height / S
+    return im.height / im.info.get("res", S)
 
 
 def image(arr_or_im, x=0, y=0, attrs="", res=S):
@@ -181,6 +187,7 @@ def image(arr_or_im, x=0, y=0, attrs="", res=S):
     im = arr_or_im if isinstance(arr_or_im, Image.Image) else Image.fromarray(np.asarray(arr_or_im, np.uint8), "RGBA")
     if im.mode != "RGBA":
         im = im.convert("RGBA")
+    res = im.info.get("res", res); x += im.info.get("ox", 0); y += im.info.get("oy", 0)      # sprites con escala propia
     bb = im.getchannel("A").getbbox()
     if not bb:
         return ""
@@ -2801,6 +2808,457 @@ copy_off = round((scr_turn - (tile_g(T_TURN) % TW) - x_turn) / TW) * TW
 turn_svg = f'<g transform="translate({copy_off} 0)">{turn_svg}</g>'
 body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}"><g style="{WALK_VIS}">{turn_svg}</g></g>')
 
+# ============================================================ extras: la gente de la calle
+# Mismo criterio que los protagonistas (dibujo a 4x, telas con caída, luz de adelante y arriba) pero con
+# ropa de oficina e invierno de fines de los 90, paleta apagada y sin brillo de cuero: acompañan, no compiten.
+def _ramp(c):
+    return [_sh(c, k, a) for k, a in ((.42, 0), (.62, 0), (.86, 1), (1.08, 3), (1.3, 7), (1.55, 14), (1.8, 26))]
+
+
+def _tela(d, point, shade, ramp, ns=30, nv=24):
+    """Superficie de tela: point(s, v) -> (x, y), shade(s, v) -> 0..1, con los tonos planos de ramp."""
+    g = [[point(i / ns, j / nv) for i in range(ns + 1)] for j in range(nv + 1)]
+    for j in range(nv):
+        for i in range(ns):
+            c = ramp[int(np.clip(shade((i + .5) / ns, (j + .5) / nv) * len(ramp), 0, len(ramp) - 1))]
+            d.polygon([g[j][i], g[j][i + 1], g[j + 1][i + 1], g[j + 1][i]], fill=c, outline=c)
+
+
+def civ_head(d, o, u, hx, hy, phase):
+    """Cabeza de perfil, mirando a la izquierda, con planos de luz. (hx, hy): centro del cráneo; u: unidad."""
+    P = lambda pts: [(hx + x * u, hy + y * u) for x, y in pts]
+    poly = lambda pts, c: d.polygon(P(pts), fill=c)
+    ell = lambda x, y, rx, ry, c: d.ellipse(P([(x - rx, y - ry)])[0] + P([(x + rx, y + ry)])[0], fill=c)
+    line = lambda pts, c, w=.09: d.line(P(pts), fill=c, width=max(1, int(w * u)), joint="curve")
+    fem, sk, hr, st = o.get("fem"), o["skin"], o["hair"], o["style"]
+    hi, sh, dp, dk = _sh(sk, 1.08, 7), _sh(sk, .82), _sh(sk, .64), _sh(sk, .42)
+    HH, HS = _sh(hr, 1.35, 22), _sh(hr, .6)
+    flow = .16 * np.sin(4 * np.pi * phase + 1)
+    # pelo que cae por detrás del cuello
+    if st == "long":
+        poly(_smooth([(.1, -1.2), (1.5, -1.0), (1.75, .6), (1.85 + flow, 2.4), (1.5 + flow, 4.0), (.9 + flow, 4.1), (.35, 2.8), (.2, .8)], 6), HS)
+        for q in (.55, .95, 1.35):
+            line([(q, .2), (q + .15, 2.0), (q + .1 + flow, 3.7)], hr, .22)
+        line([(1.2, -.4), (1.42, 1.4), (1.35 + flow, 3.2)], HH, .1)
+    elif st == "pony":
+        poly(_smooth([(1.2, -1.1), (2.0, -.9), (2.35 + flow, .6), (2.15 + flow * 2, 2.5), (1.8 + flow * 2, 2.2), (1.7, .4)], 6), hr)
+        line([(1.6, -.8), (2.1 + flow, .5), (2.02 + flow * 2, 2.0)], HH, .1); ell(1.42, -.95, .2, .28, HS)
+    # cuello
+    nw = .78 if fem else 1.0
+    poly([(-.52 * nw, .9), (.9 * nw, .5), (1.0 * nw, 3.3), (-.6 * nw, 3.3)], sh)
+    poly([(-.52 * nw, 1.2), (.7 * nw, .9), (.5 * nw, 1.75), (-.5 * nw, 2.0)], dp)
+    # cráneo y perfil
+    ell(.12, -.35, 1.46, 1.62, sk)
+    if fem:
+        prof = [(-.9, -1.7), (-1.2, -1.35), (-1.33, -.9), (-1.36, -.5), (-1.28, -.2), (-1.38, .08), (-1.62, .44), (-1.6, .55), (-1.42, .64),
+                (-1.42, .74), (-1.55, .88), (-1.44, .97), (-1.51, 1.08), (-1.36, 1.2), (-1.38, 1.3), (-1.42, 1.5), (-1.28, 1.68), (-1.0, 1.7),
+                (-.3, 1.42), (.42, 1.1), (.66, .7), (.8, 0), (.6, -1.6)]
+    else:
+        n = o.get("nose", 1.0)
+        prof = [(-.9, -1.75), (-1.2, -1.4), (-1.34, -.95), (-1.42, -.55), (-1.46, -.4), (-1.36, -.18), (-1.42, 0), (-1.6 * n, .28), (-1.76 * n, .5),
+                (-1.72 * n, .6), (-1.46, .7), (-1.44, .8), (-1.52, .92), (-1.44, .99), (-1.49, 1.08), (-1.4, 1.2), (-1.42, 1.32),
+                (-1.5, 1.45), (-1.48, 1.66), (-1.34, 1.82), (-1.05, 1.86), (-.3, 1.6), (.42, 1.22), (.66, .8), (.8, 0), (.6, -1.6)]
+    poly(prof, sk)
+    poly([(-1.2, -1.3), (-1.33, -.9), (-1.36, -.55), (-1.05, -.6), (-.85, -1.3)], hi)
+    poly([(-1.38, .02), (-1.6, .46), (-1.44, .46), (-1.28, .05)], hi)
+    poly([(-1.02, .3), (-.4, .18), (-.25, .4), (-.92, .52)], hi)
+    poly([(-.85, .64), (-.1, .5), (.5, .5), (.4, 1.04), (-.35, 1.28), (-.7, 1.1)], _sh(sk, .92))
+    poly([(-1.0, 1.7 if fem else 1.86), (-.3, 1.42 if fem else 1.6), (.42, 1.12 if fem else 1.22), (.6, .8), (.3, .95), (-.4, 1.28 if fem else 1.4), (-1.05, 1.52 if fem else 1.66)], _sh(sk, .76))
+    poly([(-1.6, .56), (-1.44, .68), (-1.26, .6), (-1.38, .48)], dp)
+    lip = _mix(sk, (134, 44, 48), .62) if fem else _mix(sk, (104, 50, 46), .45)
+    line([(-1.5, .93), (-1.06, 1.0)], lip if fem else dk, .17 if fem else .09)
+    if o.get("age"):
+        for q in (-1.12, -.9):
+            line([(-1.24, q), (-.7, q - .07)], sh, .06)
+        line([(-1.16, .64), (-.98, .86), (-.98, 1.08)], dp, .08); line([(-.62, .2), (-.32, .3)], dp, .06)
+    # barba o bigote
+    bc = _mix(hr, sk, .12)
+    if o.get("beard"):
+        poly([(-1.46, 1.16), (-1.5, 1.7), (-1.34, 2.0), (-1.0, 2.04), (-.25, 1.72), (.44, 1.28), (.42, -.1), (.12, -.1), (.02, .66), (-.5, .92), (-.92, .84), (-1.02, 1.1)], bc)
+        poly([(-1.52, .72), (-1.0, .74), (-.86, 1.04), (-1.04, 1.02), (-1.46, .88)], bc)
+        poly([(-1.4, 1.86), (-1.0, 2.04), (-.25, 1.72), (.44, 1.28), (.42, 1.02), (-.3, 1.42), (-1.0, 1.76)], _sh(bc, .66))
+        line([(-1.1, 1.36), (-.5, 1.24), (.05, .86)], _sh(bc, 1.3, 12), .1)
+    elif o.get("mustache"):
+        poly([(-1.58, .84), (-1.46, .68), (-1.0, .76), (-.88, 1.02), (-1.2, .9)], bc)
+    # oreja
+    ell(.5, .06, .28, .44, sh); ell(.47, .02, .21, .35, sk); ell(.53, .05, .12, .24, dp)
+    # ojo y ceja
+    poly([(-1.32, -.3), (-.72, -.36), (-.66, .06), (-1.26, .1)], sh)
+    line([(-1.24, -.1), (-.82, -.14)], (232, 226, 216), .14); ell(-1.12, -.1, .1, .11, (34, 26, 24))
+    line([(-1.32, -.2), (-.76, -.24)], dk, .1)
+    line([(-1.42, -.46), (-1.0, -.62), (-.62, -.5)], _mix(_sh(hr, .8), sk, .3) if fem else _sh(hr, .72), .1 if fem else .18)
+    # peinado
+    crown = [(-1.12, -1.36), (-.96, -1.8), (-.4, -2.1), (.3, -2.14), (1.0, -1.86), (1.5, -1.2), (1.64, -.45)]
+    side = [(1.5, .3), (1.18, .92), (.88, .98), (.82, .28), (.76, -.3), (.42, -.52), (.16, -.48), (.12, .24), (-.05, .28), (-.1, -.55), (-.32, -1.04)]
+    if st in ("short", "slick", "side"):
+        poly(crown + side, hr); poly([(.76, -.3), (1.64, -.45), (1.5, .3), (1.18, .92), (.88, .98), (.82, .28)], HS)
+        for j in range(6):
+            t = j / 5
+            line([(-1.02 + .3 * t, -1.44 + .12 * t), (-.4 + .3 * t, -1.94 + .5 * t), (.4 + .2 * t, -1.96 + .7 * t), (1.34 - .1 * t, -1.1 + .9 * t)],
+                 _mix(hr, HH, .75 if st == "slick" else .5) if j % 3 == 0 else _mix(hr, HS, .5), .09)
+    elif st == "crop":                                               # rapado al ras, con la línea bien marcada
+        poly([(x * .985, y * .97) for x, y in crown] + side, _mix(hr, sk, .1)); poly([(.76, -.3), (1.6, -.45), (1.46, .3), (1.16, .9), (.88, .96), (.82, .28)], HS)
+        line([(-.7, -1.72), (.1, -1.98), (.9, -1.72)], HH, .13)
+    elif st == "bald":
+        poly([(.5, -.9), (1.45, -1.0), (1.6, -.45), (1.48, .3), (1.16, .92), (.88, .98), (.82, .28), (.76, -.3), (.42, -.5), (.16, -.46), (.12, .2), (-.02, .2), (0, -.6)], hr)
+        line([(.5, -.7), (1.4, -.7)], HH, .1); ell(-.35, -1.55, .42, .16, _sh(sk, 1.14, 14))
+    elif st == "curly":
+        rh = random.Random(o.get("seed", 5))
+        poly([(-.9, -1.35), (-.6, -1.95), (.3, -2.2), (1.1, -1.85), (1.6, -.9), (1.6, .2), (1.2, 1.0), (.92, 1.02), (.84, .3), (.78, -.35), (.16, -.46), (.12, .3), (-.06, .3), (-.1, -.6)], HS)
+        for _ in range(26):
+            a_, r_ = rh.uniform(-3.1, .55), rh.uniform(.4, 1.0)
+            x, y = .2 + 1.38 * r_ * np.cos(a_), -.7 + 1.42 * r_ * np.sin(a_)
+            if y < np.interp(x, [-1.3, -.4, .1, .8, 1.5], [-1.2, -1.05, -.75, -.5, .5]):
+                r_ = rh.uniform(.26, .4); ell(x, y, r_, r_, hr); d.arc(P([(x - r_ * .6, y - r_ * .6)])[0] + P([(x + r_ * .6, y + r_ * .6)])[0], 180, 310, fill=HH, width=max(1, int(.1 * u)))
+    else:                                                            # largos, melena, rodete, colita: raya al costado
+        poly([(-1.1, -1.2), (-1.06, -1.7), (-.5, -2.12), (.3, -2.2), (1.05, -1.92), (1.55, -1.2), (1.68, -.4), (1.56, .5)]
+             + ([(1.5, 1.5), (1.3, 1.95), (.3, 1.8), (.02, 1.2)] if st == "bob" else [(1.5, 1.0), (.8, 1.0)] if st == "long" else [(1.2, .85), (.86, .7)])
+             + [(.2, .5), (-.02, -.3), (-.36, -.9), (-.8, -1.1)], hr)
+        poly([(.9, -.6), (1.66, -.6), (1.56, .5)] + ([(1.5, 1.5), (1.3, 1.95), (.7, 1.88)] if st == "bob" else [(1.2, .85), (.86, .7)]), HS)
+        for j in range(5):
+            t = j / 4
+            line([(-.75 + .25 * t, -1.28 - .1 * t), (-.1 + .2 * t, -1.96 + .5 * t), (.8 + .1 * t, -1.6 + .6 * t), (1.3, -.6 + .7 * t)], HH if j == 1 else _mix(hr, HS if j % 2 else HH, .45), .09)
+        if st == "bob":
+            line([(.35, -.4), (.5, .7), (.42, 1.6)], HH, .1)
+        if st == "bun":
+            ell(1.55, -1.25, .66, .62, hr); ell(1.62, -1.12, .5, .46, HS); d.arc(P([(1.1, -1.7)])[0] + P([(2.0, -.8)])[0], 180, 320, fill=HH, width=max(1, int(.12 * u)))
+    # anteojos
+    if o.get("shades"):
+        poly([(-1.56, -.36), (-.6, -.42), (-.6, .2), (-1.36, .28), (-1.52, .14)], (8, 9, 11)); line([(-1.44, -.24), (-.76, -.3)], (92, 104, 108), .1)
+        line([(-.62, -.26), (.4, -.2)], (12, 12, 14), .12)
+    elif o.get("glasses"):
+        d.ellipse(P([(-1.44, -.38)])[0] + P([(-.72, .3)])[0], outline=o["glasses"], width=max(1, int(.11 * u))); line([(-.72, -.14), (.4, -.12)], o["glasses"], .1)
+    # sombreros y audífonos
+    if o.get("beanie"):
+        r_ = _ramp(o["beanie"])
+        poly(_smooth([(-1.3, -.78), (-1.24, -1.5), (-.6, -2.25), (.3, -2.42), (1.2, -2.0), (1.66, -1.1), (1.66, -.4), (.2, -.62)], 6), r_[2])
+        poly(_smooth([(-1.1, -1.2), (-.6, -2.1), (.2, -2.3), (.1, -1.6), (-.5, -1.1)], 6), r_[4])
+        poly([(-1.4, -.62), (-1.36, -1.12), (1.68, -.92), (1.7, -.26)], r_[3])
+        for q in np.arange(-1.2, 1.7, .3):
+            line([(q, -1.06 + (q + 1.2) * .06), (q + .02, -.64 + (q + 1.2) * .12)], r_[1], .07)
+    if o.get("flatcap"):
+        r_ = _ramp(o["flatcap"])
+        poly(_smooth([(-1.9, -.98), (-1.5, -1.5), (-.4, -2.12), (.8, -2.02), (1.64, -1.3), (1.6, -.72), (.2, -.92)], 6), r_[2])
+        poly(_smooth([(-1.5, -1.36), (-.4, -2.02), (.5, -1.98), (-.3, -1.5)], 6), r_[4]); line([(-2.02, -.9), (-1.2, -1.02), (1.56, -.74)], r_[0], .16)
+    if o.get("policecap"):
+        poly([(-1.5, -1.9), (-1.0, -2.6), (.6, -2.72), (1.9, -2.2), (1.72, -1.6), (1.5, -.9), (-1.24, -.98)], (22, 27, 42))
+        poly([(-1.4, -1.95), (-.9, -2.48), (.5, -2.58), (.2, -2.2)], (50, 60, 84)); poly([(-1.3, -1.4), (1.6, -1.28), (1.52, -.84), (-1.26, -.94)], (10, 11, 15))
+        poly([(-1.2, -1.02), (-2.2, -.66), (-2.1, -.5), (-1.1, -.74)], (12, 12, 15)); line([(-2.1, -.68), (-1.3, -.96)], (88, 94, 104), .07); ell(-1.02, -1.84, .24, .32, (190, 158, 82))
+    if o.get("phones"):
+        d.arc(P([(-.75, -2.4)])[0] + P([(1.55, 1.4)])[0], 196, 300, fill=(26, 28, 31), width=max(1, int(.2 * u))); ell(.48, .02, .46, .58, (24, 26, 29)); ell(.42, -.05, .26, .34, (94, 98, 100))
+    if o.get("earpiece"):
+        line([(.5, .3), (.7, .8), (.55, 1.3), (.8, 1.8), (.7, 2.4)], (206, 208, 198), .1)
+
+
+def civ(H_, o, phase=0.0, amp=.36, res=HR, legs=None, arms=None, anchor=.5, extra=None):
+    """Persona de perfil caminando a la izquierda. o: cuerpo, ropa y accesorios (ver CAST).
+    legs / arms: ángulos fijos para poses; extra(d, Q, Hs): dibujo adicional sobre la figura.
+    El raster lleva en info su escala y su desplazamiento: ocupa el mismo lugar nominal que las figuras de antes."""
+    K = 4 if res >= HR else 6
+    Hs = H_ * res * K
+    Wc, pad = int(1.0 * H_ * res) * K, int(np.ceil(.14 * H_)) * res * K
+    im = Image.new("RGBA", (Wc, int(H_ * res + 2) * K + pad), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    fem, cx = o.get("fem"), Wc / 2
+    fine = res >= HR
+    px = lambda f: max(1, int(round(f * Hs)))
+    rm = _ramp(o["coat"]); lin = _ramp(o.get("lining", _sh(o["coat"], .55))); pr = _ramp(o["pants"]); sr = _ramp(o.get("shoe", (30, 27, 26)))
+    gloss = o.get("gloss", 0.0)
+    posed = legs is not None
+    legs = legs or gait_legs(phase, .43, amp)
+    drop = max(0.0, .43 - max(.205 * np.cos(t) + .225 * np.cos(t - k) for t, k in legs))
+    hip = .52 + drop
+    X = lambda x, y=.5: cx + (x - (.52 - min(y, .52)) * .022) * Hs
+    Y = lambda y: pad + (y + drop) * Hs
+    Q = lambda x, y: (X(x, y), Y(y))
+    poly = lambda pts, c: d.polygon([Q(*p) for p in pts], fill=c)
+    line = lambda pts, c, w=.006: d.line([Q(*p) for p in pts], fill=c, width=px(w), joint="curve")
+    dot = lambda x, y, r, c: d.ellipse([X(x, y) - r * Hs, Y(y) - r * Hs, X(x, y) + r * Hs, Y(y) + r * Hs], fill=c)
+    joints = []
+    for t, k in legs:
+        kx, ky = -.205 * np.sin(t), .52 + .205 * np.cos(t)
+        joints.append((kx, ky, kx - .225 * np.sin(t - k), ky + .225 * np.cos(t - k), t, k))
+    w2 = 4 * np.pi * phase
+    bare = o.get("bare")                                             # piernas descubiertas (medias)
+
+    def leg(i, m):
+        kx, ky, ax, ay, t, k = joints[i]
+        pc = [_sh(c, m) for c in pr]; sc = [_sh(c, m) for c in sr]
+        w = (.074, .054, .034) if bare else (.082, .062, .05) if fem else (.096, .074, .062)
+        for off, f, c in ((.0, 1.0, pc[1]), (-.007, .8, pc[2]), (-.014, .45, pc[3])):
+            limb(d, Q(off, .52), Q(kx + off, ky), w[0] * f * Hs, w[1] * f * Hs, c); limb(d, Q(kx + off, ky), Q(ax + off * .8, ay), w[1] * f * Hs, w[2] * f * Hs, c)
+        if not bare:
+            line([(-.026, .54), (kx - .022, ky), (ax - .017, ay - .02)], pc[5], .005)      # raya planchada
+            for q in (-.012, .012):
+                line([(kx - .024, ky + q), (kx + .02, ky + q + .014)], pc[0], .005)
+            line([(ax + (kx - ax) * .27 + .014, ay + (ky - ay) * .27), (ax + (kx - ax) * .16 - .018, ay + (ky - ay) * .16)], pc[0], .005)               # quiebre sobre el zapato
+        pit = 0.0 if posed else float(np.arcsin(np.clip((max(joints[0][3], joints[1][3]) - ay) / .085, 0, .62)))   # el pie en el aire apunta abajo
+        F = lambda x, y, l=0.0: (ax + (x * np.cos(pit) + y * np.sin(pit)) * .78, ay + y * np.cos(pit) - x * np.sin(pit) * .78)
+        kind = o.get("shoes", "oxford")
+        if kind == "heel":
+            poly([F(.026, -.022), F(-.02, -.014), F(-.07, .02, .7), F(-.106, .034, 1), F(-.106, .046, 1), F(-.04, .046, .5), F(.004, .02), F(.026, .016)], sc[2])
+            poly([F(.012, .01), F(.03, .0), F(.028, .049), F(.018, .049)], sc[1]); line([F(-.02, -.012), F(-.07, .022, .7)], sc[5], .006)
+            if o.get("boot"):
+                limb(d, Q(ax + (kx - ax) * .62, ay + (ky - ay) * .62), Q(ax, ay), .046 * Hs, .038 * Hs, sc[2]); line([(ax + (kx - ax) * .6 - .014, ay + (ky - ay) * .6), (ax - .012, ay - .01)], sc[5], .006)
+        else:
+            if kind == "boot":
+                limb(d, Q(ax + (kx - ax) * .3, ay + (ky - ay) * .3), Q(ax, ay), .062 * Hs, .056 * Hs, sc[2])
+            top = _smooth([F(.034, -.028), F(-.03, -.028), F(-.068, -.002, .6), F(-.11, .014, 1), F(-.118, .036, 1), F(.036, .036)], 5)
+            poly(top, sc[2]); poly([F(-.03, -.024), F(-.066, .0, .6), F(-.1, .016, 1), F(-.05, .014, .5)], sc[4])
+            sole = _sh((206, 204, 194), m) if kind == "sneaker" else sc[0]
+            poly([F(-.12, .03, 1), F(-.04, .034, .5), F(.038, .03), F(.038, .05), F(-.04, .05, .5), F(-.12, .049, 1)], sole)
+            if kind != "oxford" and fine:
+                for q in (-.05, -.034, -.018):
+                    line([F(q, -.014 + (q + .034) * -.5, .5), F(q + .012, -.004, .5)], sc[5], .004)
+
+    waist_b = .056 if fem else .072
+    bulk = o.get("bulk", 0.0)
+    yt = [.158, .19, .235, .3, .37, .43]
+    if fem:
+        fr, bk = [-.03, -.054, -.082, -.07, -.054, -.058], [.038, .062, .068, .056, .05, .064]
+    else:
+        fr, bk = [-.036, -.07, -.09, -.092, -.086, -.08], [.05, .08, .092, .086, .074, .072]
+    fr = [v - bulk for v in fr]; bk = [v + bulk for v in bk]
+    hem = o.get("hem", .52)
+    tail = hem > .56
+    y_end = .43 if tail else hem
+
+    def skirt(far):
+        """Faldón del abrigo: sigue el paso; far: el lado de atrás, del que se ve el forro."""
+        mv = min(1.0, amp / .25); L = (hem - .43) / .47
+        e = joints[1 if far else 0]
+        closed = o.get("closed")
+        kf = min(joints[0][0], joints[1][0]) if closed else e[0]
+        kb = max(joints[0][0], joints[1][0])
+
+        def pt(s, v):
+            y = .43 + (hem - .43) * v
+            xf = fr[-1] * (1 - v) + (min(-.05, kf - .03) if closed else -.06 + .55 * kf - (.02 if far else 0)) * v
+            xb = bk[-1] + (.03 + o.get("flare", .03)) * v ** 1.2 * (L + .35) + (max(0, kb - .02) * .5 + .05 * mv * L) * v ** 1.5 + .012 * mv * v * np.sin(w2 - 4 * v + (.6 if far else 0))
+            if closed:
+                xb = max(bk[-1] + .008 * v, kb + .034) * v + bk[-1] * (1 - v)
+            return Q(xf + (xb - xf) * s + .005 * v * np.sin(2 * np.pi * 3 * s + w2), y - .028 * mv * s * v * L + .006 * v * np.sin(2 * np.pi * 2 * s - w2))
+
+        def sd(s, v):
+            c = np.cos(2 * np.pi * (2.6 * s ** .9 - .2 * v) + .4 * np.sin(w2 + 2 * s))
+            if far:
+                return .3 + .12 * c
+            return .48 + (.13 + .12 * gloss) * c * (.4 + .6 * v) - .26 * max(0, s - .55) - (.1 if v > .95 else 0) + .1 * (s < .12)
+        _tela(d, pt, sd, lin if far else rm, 34 if fine else 16, 22 if fine else 10)
+        if not far:
+            if not closed:
+                d.line([pt(0, q) for q in np.linspace(0, 1, 12)], fill=rm[5], width=px(.006), joint="curve")
+            d.line([pt(s, .985) for s in np.linspace(0, 1, 18)], fill=rm[1], width=px(.006), joint="curve")
+
+    aw = (.074, .056, .044) if fem else (.092, .07, .056)
+    if o.get("sleeveless"):
+        aw = (.05, .042, .032)
+    aw = tuple(v + bulk for v in aw)
+    ar = _ramp(o["skin"]) if o.get("sleeveless") else rm
+
+    def arm(near):
+        m = 1.0 if near else .66
+        fixed = (arms or {}).get("near" if near else "far") or (o.get("pose") if near else None)
+        al = (-1 if near else 1) * legs[0][0] * .42
+        be = al + .22 + .3 * max(0, al)
+        if fixed:
+            al, be = fixed[0] + .03 * np.sin(w2), fixed[1] + .03 * np.sin(w2)
+        sx, sy = .008, .205
+        ex, ey = sx - .155 * np.sin(al), sy + .155 * np.cos(al)
+        fo = .145 * (fixed[2] if fixed and len(fixed) > 2 else 1)
+        hx, hy = ex - fo * np.sin(be), ey + fo * np.cos(be)
+        tone = [_sh(c, m) for c in ar]
+        for off, f, i in ((0, 1.0, 1), (-.007, .78, 2), (-.015, .44, 3 + (gloss > .5))):
+            limb(d, Q(sx + off, sy), Q(ex + off, ey), aw[0] * f * Hs, aw[1] * f * Hs, tone[i]); limb(d, Q(ex + off, ey), Q(hx + off, hy), aw[1] * f * Hs, aw[2] * f * Hs, tone[i])
+        if not o.get("sleeveless"):
+            line([(sx - .028, sy), (sx - .03 + (ex - sx) * .6, sy + (ey - sy) * .6)], tone[5], .005)
+            for q in (-.016, .004):
+                line([(ex - .022, ey + q), (ex + .024, ey + q + .01)], tone[0], .005)
+        ux, uy = -np.sin(be), np.cos(be)
+        at = lambda a_, c_: (hx + ux * a_ - uy * c_, hy + uy * a_ + ux * c_)
+        sk = _ramp(o.get("gloves", o["skin"])); sk = [_sh(c, m) for c in sk]
+        poly([at(0, -.018), at(0, .018), at(.02, .025), at(.044, .02), at(.054, .004), at(.05, -.012), at(.024, -.02)], sk[3])
+        line([at(.018, .02), at(.036, .008)], sk[1], .006); line([at(.004, .014), at(.02, .021), at(.04, .017)], sk[5], .004)
+        if not o.get("sleeveless"):
+            line([at(-.002, -aw[2] * .52), at(-.002, aw[2] * .52)], tone[0], .008)
+            if o.get("cuff") and near:
+                line([at(.006, -.022), at(.006, .022)], (206, 208, 200), .007)
+        return at(.036, .004) if near else at(.036, .004)
+
+    def carry(x, y, it, m=1.0):
+        """Lo que cuelga de la mano: cuelga siempre a plomo."""
+        k_, c = it; r_ = [_sh(q, m) for q in _ramp(c)]
+        if k_ == "briefcase":
+            line([(x - .024, y + .024), (x - .02, y - .002), (x + .02, y - .002), (x + .024, y + .024)], r_[0], .01)
+            poly([(x - .092, y + .022), (x + .092, y + .022), (x + .096, y + .138), (x - .096, y + .138)], r_[2]); poly([(x - .092, y + .022), (x + .092, y + .022), (x + .09, y + .062), (x - .09, y + .062)], r_[3])
+            line([(x - .092, y + .024), (x + .092, y + .024)], r_[5], .006); line([(x - .09, y + .064), (x + .09, y + .064)], r_[0], .005)
+            for q in (-.05, .05):
+                dot(x + q, y + .064, .008, (176, 150, 92))
+        elif k_ == "handbag":
+            line([(x - .03, y + .05), (x - .014, y - .004), (x + .016, y - .004), (x + .032, y + .05)], r_[1], .008)
+            poly(_smooth([(x - .05, y + .046), (x + .05, y + .046), (x + .062, y + .12), (x - .062, y + .12)], 3), r_[2]); poly([(x - .048, y + .05), (x + .03, y + .05), (x + .0, y + .086), (x - .046, y + .08)], r_[4]); dot(x, y + .08, .007, (180, 156, 98))
+        elif k_ == "umbrella":
+            line([(x + .012, y - .03), (x - .006, y - .04), (x - .01, y - .02)], (120, 84, 52), .009); limb(d, Q(x - .008, y + .02), Q(x - .02, y + .24), .028 * Hs, .01 * Hs, r_[2]); line([(x - .014, y + .02), (x - .024, y + .22)], r_[5], .005); line([(x - .02, y + .24), (x - .022, y + .275)], (150, 152, 150), .006)
+    # ------------------------------ de atrás hacia adelante
+    if o.get("backpack"):
+        r_ = _ramp(o["backpack"]); b_ = bk[2]
+        poly(_smooth([(b_ - .03, .18), (b_ + .06, .185), (b_ + .092, .25), (b_ + .086, .39), (b_ - .02, .41)], 5), r_[2]); poly([(b_ + .02, .3), (b_ + .086, .3), (b_ + .08, .385), (b_ + .016, .39)], r_[3]); line([(b_ - .02, .188), (b_ + .05, .19), (b_ + .082, .245)], r_[5], .006)
+    fx_, fy_ = arm(False)
+    if o.get("far_item"):
+        carry(fx_, fy_, o["far_item"], .72)
+    if tail and not o.get("closed"):
+        skirt(True)
+    leg(1, .68); leg(0, 1.0)
+    if o.get("skirt"):                                               # pollera tubo debajo del saco
+        r0, h0, c0 = rm, hem, o.get("closed")
+        rm, hem_s = _ramp(o["skirt"]), o.get("skirt_hem", .7)
+        kf, kb = min(joints[0][0], joints[1][0]), max(joints[0][0], joints[1][0])
+        q_ = (hem_s - .52) / .205
+        _tela(d, lambda s, v: Q((-.058 * (1 - v) + min(-.046, kf * q_ - .03) * v) * (1 - s) + (.07 * (1 - v) + max(.05, kb * q_ + .034) * v) * s, .44 + (hem_s - .44) * v),
+              lambda s, v: .5 + .14 * np.cos(2 * np.pi * (1.3 * s - .1)) - .24 * max(0, s - .5), rm, 20, 12)
+        rm = r0
+    if tail:
+        skirt(False)
+
+    def tpt(s, v):
+        y = .158 + (y_end + .004 - .158) * v
+        a_, b_ = np.interp(y, yt + [.54], fr + [fr[-1] - .006]), np.interp(y, yt + [.54], bk + [bk[-1] + (.022 if fem else .012)])
+        return Q(a_ + (b_ - a_) * s, y)
+
+    def tsh(s, v):
+        k = .4 + .22 * np.exp(-((s - .3) / .2) ** 2) + (.1 + .1 * gloss) * np.exp(-((s - .9) / .06) ** 2) - .2 * (s > .58) * (s < .86)
+        k += (.05 + .06 * gloss) * np.cos(2 * np.pi * (1.8 * s + 2.8 * v)) * np.clip(v * 2 - .6, 0, 1)
+        if o.get("tweed"):
+            k += .05 if (int(s * 22) + int(v * 26)) % 2 else -.03
+        if o.get("quilt"):
+            k += -.2 if (v * 6.5) % 1 < .14 else .08 * np.sin(np.pi * ((v * 6.5) % 1))
+        if o.get("knit"):
+            k += .06 * np.cos(2 * np.pi * v * 24)
+        return k
+    _tela(d, tpt, tsh, rm, 30 if fine else 14, 28 if fine else 12)
+    F_ = lambda y, dx=0.0: (np.interp(y, yt + [.54], fr + [fr[-1] - .006]) + dx, y)
+    lap_ = o.get("lapel")
+    if o.get("open"):                                                # abierto: se ve la ropa de abajo
+        vee = lap_ == "short" and not o.get("wide")                 # saco prendido: sólo asoma la V del pecho
+        ir = _ramp(o["open"]); b_y = .3 if vee else min(y_end, .46)
+        poly([F_(.165, .0), (-.012, .162), (-.03, .24), F_(b_y, .004 if vee else .036)] + [F_(y) for y in np.linspace(b_y, .18, 8)], ir[3])
+        poly([F_(.2), F_(.2, .022)] + [F_(y, .012 * (1 - (y - .24) / (b_y - .24)) if vee else .014) for y in np.linspace(.24, b_y, 6)] + [F_(y) for y in np.linspace(b_y, .22, 6)], ir[4])
+        if o.get("tie"):
+            poly([(-.044, .158), (-.012, .162), (-.036, .24), F_(.235, .008), F_(.19, .004)], (206, 208, 200)); poly([F_(.182, .012), F_(.176, .024), F_(.27, .02), F_(.29, .008), F_(.26, .003)], o["tie"])
+        elif o.get("knit_in"):
+            for y in np.arange(.2, b_y, .018):
+                line([F_(y, .004), F_(y + .004, .034)], ir[2], .004)
+    if o.get("sleeveless"):                                         # escote y hombros descubiertos
+        kr = _ramp(o["skin"]); poly([(-.03, .155), (.034, .155), (.03, .172), (-.008, .196), F_(.222, .004), F_(.19)], kr[3]); line([(.03, .172), (-.008, .196), F_(.224, .004)], rm[5], .005)
+    lap = o.get("lapel")
+    if lap:                                                          # solapa en pico con filo claro
+        e_ = .33 if lap == "long" else .29
+        pts = [(-.02, .155), (.026, .158), (.03, .2), (.036, .222), (.006, .232), F_(e_, .03), F_(e_, .016), F_(.23, .03), F_(.195, .018)]
+        poly(pts, rm[3]); line(pts[2:6], rm[5], .005); line([(-.034, .196), (.03, .2)], rm[1], .005); line([pts[-1], pts[-2], pts[-3]], rm[5], .005)
+        line([(.0, .24), F_(e_ + .004, .034)], rm[0], .005)
+    if o.get("zip"):
+        line([F_(y, .012) for y in np.linspace(.185, y_end, 9)], (150, 154, 156), .006); line([F_(y, .022) for y in np.linspace(.185, y_end, 9)], rm[0], .005)
+    if o.get("buttons"):
+        for y in np.arange(.29, min(y_end, .5), .055):
+            dot(*F_(y, .02), .0065, o["buttons"]); (o["coat"] and o.get("double")) and dot(*F_(y, .056), .0065, o["buttons"])
+    if o.get("belt"):
+        br = _ramp(o["belt"])
+        line([F_(.425, -.002), (0, .432), (bk[-1] + .002, .426)], br[2], .024); line([F_(.417, -.002), (0, .424), (bk[-1], .418)], br[5], .004)
+        x_, y_ = F_(.428, .028); poly([(x_ - .014, y_ - .015), (x_ + .014, y_ - .015), (x_ + .014, y_ + .015), (x_ - .014, y_ + .015)], (168, 146, 98)); poly([(x_ - .006, y_ - .008), (x_ + .007, y_ - .008), (x_ + .007, y_ + .008), (x_ - .006, y_ + .008)], br[1])
+    if not o.get("no_pocket"):
+        line([(.012, min(y_end - .04, .455)), (.046, min(y_end - .02, .475))], rm[0], .008); line([(.01, min(y_end - .045, .45)), (.044, min(y_end - .025, .47))], rm[5], .004)
+    if o.get("strap"):                                               # morral cruzado
+        r_ = _ramp(o["strap"]); line([(.022, .168), (-.05, .28), F_(.36, .01)], r_[1], .016); line([(.018, .168), (-.054, .28)], r_[4], .004)
+        poly([(.0, .4), (.128, .392), (.142, .5), (.012, .51)], r_[2]); poly([(.0, .4), (.128, .392), (.134, .452), (.006, .46)], r_[3]); line([(.006, .46), (.134, .452)], r_[0], .005); line([(.0, .4), (.128, .392)], r_[5], .005)
+    if o.get("paper"):                                               # diario doblado bajo el brazo
+        poly([(-.13, .318), (.1, .288), (.106, .338), (-.126, .368)], (188, 186, 174)); line([(-.13, .318), (.1, .288)], (226, 224, 212), .007)
+        for q in (.014, .026, .037):
+            line([(-.12, .318 + q), (-.03, .306 + q)], (96, 98, 96), .004)
+    if o.get("backpack"):
+        r_ = _ramp(o["backpack"]); line([(.03, .166), (-.03, .2), (-.022, .3), (.03, .36)], r_[1], .018); line([(.026, .166), (-.036, .2), (-.028, .3)], r_[4], .004)
+    if extra:
+        extra(d, Q, Hs, "under", px)
+    u = (.0425 if fem else .044) * Hs
+    nx, ny = X(-.006, .165), Y(.165)
+
+    def head():
+        civ_head(d, o, u, nx + .02 * u, ny - 2.55 * u, phase)
+    longhair = o["style"] == "long"
+    if not longhair:
+        head()
+    # cuellos: van por delante del cuello de la persona
+    col = o.get("collar", "flat")
+    if col == "up":
+        poly([(-.044, .19), (-.034, .15), (.0, .134), (.05, .108), (.066, .15), (.066, .19)], rm[2]); poly([(.02, .124), (.05, .108), (.066, .15), (.066, .19), (.04, .19)], rm[1]); line([(-.044, .19), (-.034, .15), (0, .134), (.05, .108)], rm[5], .006)
+    elif col == "hood":
+        poly(_smooth([(-.04, .17), (.0, .13), (.06, .116), (.1, .15), (.098, .21), (.05, .216), (.0, .196)], 5), rm[2]); poly(_smooth([(.0, .15), (.05, .128), (.085, .155), (.05, .17)], 5), rm[0]); line([(-.04, .17), (.0, .13), (.06, .116)], rm[5], .006)
+    elif col == "turtle":
+        ir = _ramp(o.get("open", o["coat"])); poly([(-.04, .13), (.042, .118), (.05, .178), (-.05, .184)], ir[3]); line([(-.04, .13), (.042, .118)], ir[5], .006); line([(-.044, .15), (.046, .138)], ir[1], .005)
+    elif col == "flat":
+        poly([(-.042, .172), (-.026, .15), (.042, .142), (.056, .18), (.0, .186)], rm[3]); line([(-.042, .172), (-.026, .15), (.042, .142)], rm[5], .005)
+    if o.get("scarf"):
+        r_ = _ramp(o["scarf"]); sw = .008 * np.sin(w2)
+        poly([(-.052, .17), (-.03, .2), (-.05 + sw, .33), (-.094 + sw, .33), (-.082, .2)], r_[2]); line([(-.066, .19), (-.078 + sw, .325)], r_[4], .008)
+        for q in range(5):
+            line([(-.092 + sw + q * .01, .33), (-.094 + sw * 1.4 + q * .01, .345)], r_[3], .004)
+        poly(_smooth([(-.056, .14), (.0, .122), (.056, .12), (.066, .16), (.05, .186), (-.03, .2), (-.064, .178)], 5), r_[3]); line([(-.05, .148), (.0, .136), (.056, .134)], r_[5], .007); line([(-.056, .172), (.0, .166), (.06, .156)], r_[1], .007)
+    if longhair:
+        head()
+    if o.get("hidden_arm") is None:
+        hx_, hy_ = arm(True)
+        if o.get("item"):
+            carry(hx_, hy_, o["item"])
+        if o.get("coffee"):
+            poly([(hx_ - .022, hy_ - .062), (hx_ + .02, hy_ - .062), (hx_ + .015, hy_ + .006), (hx_ - .017, hy_ + .006)], (196, 192, 178)); poly([(hx_ - .02, hy_ - .042), (hx_ + .018, hy_ - .042), (hx_ + .016, hy_ - .014), (hx_ - .018, hy_ - .014)], (112, 78, 54)); line([(hx_ - .024, hy_ - .064), (hx_ + .022, hy_ - .064)], (60, 54, 50), .012)
+        if o.get("cell"):                                            # teléfono negro, de los de tapita deslizante
+            poly([(hx_ - .034, hy_ + .02), (hx_ - .018, hy_ + .03), (hx_ + .034, hy_ - .034), (hx_ + .018, hy_ - .046)], (18, 20, 22)); line([(hx_ + .024, hy_ - .04), (hx_ + .034, hy_ - .072)], (18, 20, 22), .007); line([(hx_ - .03, hy_ + .016), (hx_ + .016, hy_ - .042)], (96, 104, 104), .004)
+    if extra:
+        extra(d, Q, Hs, "over", px)
+    out = _finish(im, Wc // K, im.height // K)
+    nom = (int(12 * H_ * res / 24) + 4) / res
+    out.info = dict(grade=o.get("grade", "crowd"), res=res, lw=nom, ox=nom * anchor - out.width / res / 2, oy=-pad / K / res)
+    return out
+
+
+NAVY, CHAR, BLACK, CAMEL, OLIVE, WINE, GREY, CREAM = (38, 44, 62), (56, 60, 64), (30, 31, 35), (146, 120, 84), (72, 74, 54), (92, 38, 44), (104, 108, 108), (196, 188, 168)
+SK_A, SK_B, SK_C, SK_D = (216, 176, 148), (190, 142, 110), (134, 94, 70), (98, 68, 52)
+CAST = {
+    # abogado al teléfono: sobretodo camel sobre traje oscuro, maletín
+    "abogado": dict(skin=SK_A, hair=(128, 124, 118), style="slick", age=True, coat=CAMEL, hem=.76, open=(48, 52, 58), tie=(92, 36, 40), lapel="long", pants=(48, 52, 58), shoe=(44, 28, 22),
+                    cell=True, pose=(1.0, 3.75, 1.12), far_item=("briefcase", (74, 46, 32)), lining=(70, 56, 42)),
+    # ejecutiva: tapado gris carbón, bufanda bordó, cartera
+    "ejecutiva": dict(fem=True, skin=SK_A, hair=(56, 38, 30), style="bob", coat=CHAR, hem=.74, lapel="long", buttons=(24, 24, 26), double=True, scarf=WINE, pants=(30, 30, 34), shoes="heel", boot=True,
+                      shoe=(28, 25, 25), item=("handbag", (92, 50, 38)), gloves=(40, 32, 30)),
+    # cadete: parka verde oliva, gorro de lana, morral cruzado
+    "cadete": dict(skin=SK_B, hair=(40, 30, 24), style="short", beard=True, beanie=(52, 56, 60), coat=OLIVE, hem=.555, bulk=.008, collar="hood", zip=True, strap=(84, 66, 46), pants=(50, 58, 74), shoes="boot", shoe=(86, 62, 42)),
+    # marino de civil: chaquetón azul, polera cruda, café en mano
+    "chaqueton": dict(skin=SK_D, hair=(26, 22, 20), style="crop", coat=NAVY, hem=.57, open=CREAM, knit_in=True, collar="turtle", lapel="long", buttons=(150, 130, 84), pants=(62, 62, 60), shoes="boot", shoe=(40, 32, 28), coffee=True, pose=(.12, 1.75)),
+    # mujer del piloto: trench con cinturón, pelo cobrizo, paraguas cerrado
+    "piloto": dict(fem=True, skin=(224, 186, 160), hair=(112, 58, 38), style="long", coat=(150, 134, 104), hem=.71, collar="up", lapel="long", belt=(112, 92, 64), flare=.05, pants=(32, 30, 33), shoes="heel", shoe=(34, 26, 24), boot=True, item=("umbrella", (36, 40, 48))),
+    # fotógrafa: campera de cuero corta, colita, auriculares, borcegos
+    "campera": dict(fem=True, skin=SK_B, hair=(34, 26, 24), style="pony", phones=True, coat=(40, 36, 36), gloss=1.0, hem=.475, open=(126, 126, 120), wide=True, lapel="short", collar="up", pants=(52, 62, 82), shoes="boot", shoe=(28, 26, 27), backpack=(66, 60, 50)),
+    # profesor: saco de tweed, chaleco tejido, anteojos, diario bajo el brazo
+    "profesor": dict(skin=SK_A, hair=(150, 146, 138), style="bald", mustache=True, age=True, glasses=(44, 36, 30), coat=(104, 90, 70), tweed=True, hem=.54, open=(96, 58, 50), knit_in=True, wide=True, lapel="short", pants=(74, 72, 66), shoe=(66, 42, 30), paper=True, pose=(.25, 1.25)),
+    # contadora: traje sastre con pollera, rodete, maletín
+    "contadora": dict(fem=True, skin=SK_C, hair=(28, 22, 22), style="bun", glasses=(30, 28, 30), coat=(66, 58, 68), hem=.5, open=(200, 198, 188), lapel="short", skirt=(66, 58, 68), skirt_hem=.7, bare=True, pants=(96, 70, 58), shoes="heel", shoe=(26, 24, 26), item=("briefcase", (48, 38, 36))),
+    # obrero: campera acolchada, gorra chata, manos libres
+    "obrero": dict(skin=SK_B, hair=(74, 62, 54), style="short", beard=True, age=True, flatcap=(76, 74, 68), coat=(68, 54, 44), hem=.53, quilt=True, bulk=.008, zip=True, collar="up", pants=(56, 62, 72), shoes="boot", shoe=(92, 68, 46)),
+    # oficinista joven: traje gris, bufanda
+    "oficinista": dict(skin=SK_A, hair=(64, 44, 30), style="side", coat=(74, 80, 84), hem=.54, open=(74, 80, 84), tie=(44, 56, 78), lapel="short", cuff=True, pants=(70, 76, 80), shoe=(30, 26, 25), item=("briefcase", (40, 32, 30))),
+    # paseadora: tapado bordó largo, bufanda clara
+    "paseadora": dict(fem=True, skin=SK_A, hair=(122, 84, 52), style="long", coat=(84, 46, 46), hem=.77, flare=.05, lapel="long", buttons=(34, 26, 26), scarf=(156, 146, 126), pants=(38, 36, 40), shoes="heel", boot=True, shoe=(54, 36, 28), gloves=(48, 36, 32), pose=(.25, .95)),
+}
+# quién camina en cada lugar (los nombres respetan el ritmo y la altura que ya tenía cada peatón)
+CAST_NEAR = {1: "ejecutiva", 2: "obrero", 4: "abogado", 5: "piloto", 7: "campera", 10: "chaqueton"}
+# enfrente se ven a la vez que los de nuestra vereda: mismos cortes, otra ropa y otro pelo
+CAST.update({
+    "abogado2": dict(CAST["abogado"], coat=(62, 68, 72), hair=(44, 34, 28), age=False, tie=(50, 62, 88), lining=(36, 40, 44)),
+    "ejecutiva2": dict(CAST["ejecutiva"], coat=(112, 92, 68), scarf=(64, 74, 82), hair=(168, 130, 80), style="bun"),
+    "piloto2": dict(CAST["piloto"], coat=(62, 74, 70), hair=(40, 30, 26), belt=(40, 46, 44), item=("handbag", (88, 52, 38))),
+})
+CAST_FAR = ["oficinista", "contadora", "profesor", "ejecutiva2", "cadete", "piloto2", "abogado2"]
+CAST_CROSS = ["abogado", "piloto", "cadete", "contadora", "chaqueton", "ejecutiva", "obrero", "campera", "oficinista", "paseadora"]
+
+
 # ------------------------------------------------ gente caminando por las veredas de la calle transversal
 PREF, PH_Z0 = 18, 8.2                                    # alto del sprite y alto de una persona a la distancia z0
 ZN, ZR = 104.0, 640.0                                    # tramo de vereda que recorren
@@ -2814,7 +3272,7 @@ for i in range(10):
     vz = ZR / WALK                                       # una vuelta por ciclo: paso de caminata para todos
     zst = prng.uniform(0, ZR)
     look = crowd_look(KINDS[(i * 5) % len(KINDS)], prng)
-    fr = walk_frames(lambda ph, a, look=look: figure(PREF, 0, look, phase=ph, amp=a), .3)
+    fr = walk_frames(lambda ph, a, who=CAST[CAST_CROSS[i]]: civ(PREF, who, ph, a, res=S), .3)
     flip = (sd > 0) != away                              # de perfil, mirando hacia donde camina
     FADE = 40.0                                          # tramo (en z) de aparición / desaparición
 
@@ -2864,7 +3322,7 @@ for i in range(7):
     v = k * span_f / WALK
     world = v - NEAR_SPEED
     A_, cyc_ = gait_params(FAR_H, world)
-    fr = walk_frames(lambda ph, a, look=look: figure(FAR_H, 0, look, phase=ph, amp=a), A_)
+    fr = walk_frames(lambda ph, a, who=CAST[CAST_FAR[i]]: civ(FAR_H, who, ph, a, res=4), A_)
     spr = sprite_group(fr, 0, -FAR_H, step=cyc_, freeze_img=frozen(fr[0]), flip=right)
     far_peds.append(f'<g style="{track(i * span_f / 7 + frng.uniform(-10, 10), v, span_f, FMARG, FAR_SW_Y + frng.uniform(-.6, .6))}">{spr}</g>')
 body.extend(far_peds)
@@ -2878,9 +3336,8 @@ z_t = F * HC / (FAR_SW_Y - VPY)
 x_corner = VPX + F * XS / z_t                            # en coordenadas del tile
 V_A = 11.0                                               # paso tranquilo por la vereda de enfrente (~1 m/s)
 kz_t = np.log(1500 / z_t) / (TB1 - TTURN)
-look_t = crowd_look("f_coat", random.Random(5))
 A_t, cyc_t = gait_params(FAR_H, V_A)
-fr_t = walk_frames(lambda ph, a: figure(FAR_H, 0, look_t, phase=ph, amp=a), A_t)
+fr_t = walk_frames(lambda ph, a: civ(FAR_H, CAST["paseadora"], ph, a, res=4), A_t)
 kf_t = []
 for t in np.arange(0, T + .001, .2):
     e = eff(t)
@@ -3241,14 +3698,13 @@ DW_WORLD = 18.0                                              # paseo tranquilo (
 DW_REL = DW_WORLD + NEAR_SPEED
 DW_T0 = 2.5 + SHIFT                                                  # entra por la izquierda
 DW_T1 = DW_T0 + (W + 120) / DW_REL                           # sale por la derecha
-dw_look = dict(crowd_look("f_coat", random.Random(77)), coat=(96, 70, 58), long_hair=True, hair=(150, 96, 56))
 A_dw, cyc_dw = gait_params(DW_H, DW_WORLD)
-dw_frames = walk_frames(lambda ph, a: figure(DW_H, 0, dw_look, phase=ph, amp=a), A_dw)
+dw_frames = walk_frames(lambda ph, a: civ(DW_H, CAST["paseadora"], ph, a), A_dw)
 dog_frames = [dog(DOG_H, i / GAIT_N) for i in range(GAIT_N)]
 cyc_dog = .42                                                # trote corto y rápido
 walker = sprite_group(dw_frames, 0, -DW_H, step=cyc_dw, flip=True)
 pup = sprite_group(dog_frames, 0, 0, step=cyc_dog, flip=True)
-hand_x, hand_y = lw(dw_frames[0]) * .7, -DW_H * .52        # mano que lleva la correa (mirando a la derecha)
+hand_x, hand_y = lw(dw_frames[0]) / 2 + DW_H * .19, -DW_H * .54        # mano que lleva la correa (mirando a la derecha)
 dog_x = lw(dw_frames[0]) + 10
 leash = (f'<path d="M{hand_x:.1f} {hand_y:.1f} Q{(hand_x + dog_x) / 2:.1f} {-DOG_H * .4:.1f} '
          f'{dog_x + 2:.1f} {-DOG_H * .75:.1f}" stroke="#2a2420" stroke-width=".7" fill="none"/>')
@@ -3264,7 +3720,6 @@ dog_walker = (f'<g style="transform:translate(-60px,{DW_Y}px);animation:{kdw} {T
 # hacia la izquierda como Claude y Lucas pero más despacio (~0.5 m/s): ellos la pasan. Nadie está apurado.
 SPAN, MARGIN = W + 60, 30
 SPAN_FAR_LANE = 572                                       # con k = 2: ~47.7 px/s relativo => ~21 px/s propios
-KEEP_OUR_SIDE = {1, 2, 4, 5, 7, 10}                 # menos gente de este lado: 4 en el carril de enfrente, 2 en el nuestro
 crowd_back = []
 for i in range(11):
     kind = KINDS[i % len(KINDS)]
@@ -3273,19 +3728,19 @@ for i in range(11):
     k = random.choice([-1, 1, 1, 2, 2, 3])                     # (se sortea igual para no alterar la secuencia)
     near_lane = i % 3 == 2
     ly = LANE_NEAR if near_lane else LANE_FAR
-    h = round(PERSP_K * (ly - HORIZON) * h / 38)               # escala de la regla de perspectiva
+    h = round(PERSP_K * (ly - HORIZON) * min(h, 37) / 38)      # regla de perspectiva: ningún extra más alto que los protagonistas
     span_i = SPAN if near_lane else SPAN_FAR_LANE
     k = 1 if near_lane else 2
     v = k * span_i / WALK                                       # relativo a la cámara (siempre hacia la derecha)
     world = v - NEAR_SPEED                                      # propio: + derecha, - izquierda
     flip = world > 0                                            # mira hacia donde camina
     A_, cyc_ = gait_params(h, world)
-    fr = walk_frames(lambda ph, a, h=h, look=look: figure(h, 0, look, phase=ph, amp=a), A_)
-    s = sprite_group(fr, 0, -h, step=cyc_, freeze_img=frozen(fr[0]), flip=flip)
     random.choice([.45, .5, .55])                               # (mismo consumo aleatorio que antes)
     x0_c = i * span_i / 11 + random.uniform(-8, 8)
-    if i not in KEEP_OUR_SIDE:                         # (se generan igual para no alterar la secuencia aleatoria)
+    if i not in CAST_NEAR:                             # (los sorteos se hacen igual para no alterar la secuencia)
         continue
+    fr = walk_frames(lambda ph, a, h=h, who=CAST[CAST_NEAR[i]]: civ(h, who, ph, a), A_)
+    s = sprite_group(fr, 0, -h, step=cyc_, freeze_img=frozen(fr[0]), flip=flip)
     crowd_back.append((ly, f'<g style="{track(x0_c, v, span_i, MARGIN, ly)}">{s}</g>'))
 crowd_back.append((LANE_FAR, dog_walker))                    # paseador de perro (una sola vez por vuelta)
 crowd_back = [g_ for _, g_ in sorted(crowd_back, key=lambda c: c[0])]   # el carril de enfrente se dibuja primero
