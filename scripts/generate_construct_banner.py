@@ -2763,14 +2763,20 @@ for i in range(17):
                   f"{VPY + F * HC / z:.2f}px) scale({z_a / z:.4f})}}")
 frames.append(f"100%{{opacity:0;transform:translate({VPX:.1f}px,{VPY}px) scale(.02)}}")
 css.append(f"@keyframes {kb}{{{''.join(frames)}}}")
-turn_svg = (f'<g style="animation:{ka} {T}s infinite linear">{ground_shadow(76, -38)}{image(side, -lw(side) / 2, -lh(side) + 2)}'
-            f'{spinning_wheels(side, (x_turn - x_start) / (T_TURN - T_IN), -lw(side) / 2, -lh(side) + 2)}</g>'
-            f'<g style="animation:{kb} {T}s infinite linear">{image(rear, -lw(rear) / 2, -lh(rear))}</g>')
+# mientras está más cerca que la vereda de enfrente va por delante del carril lejano (turn_front); después, detrás
+t_far = T_TURN + np.log(F * HC / (AVE_TOP + 2.5 - VPY) / z_a) / kz
+WHEEL_CSS.append(f"@keyframes turnF{{0%,{pct(t_far):.3f}%{{opacity:1}}{pct(t_far) + .001:.3f}%,100%{{opacity:0}}}}")
+WHEEL_CSS.append(f"@keyframes turnB{{0%,{pct(t_far):.3f}%{{opacity:0}}{pct(t_far) + .001:.3f}%,100%{{opacity:1}}}}")
+turn_side = (f'<g style="animation:{ka} {T}s infinite linear">{ground_shadow(76, -38)}{image(side, -lw(side) / 2, -lh(side) + 2)}'
+            f'{spinning_wheels(side, (x_turn - x_start) / (T_TURN - T_IN), -lw(side) / 2, -lh(side) + 2)}</g>')
+turn_rear = (f'<g style="animation:{kb} {T}s infinite linear">{image(rear, -lw(rear) / 2, -lh(rear))}</g>')
 # va solo en la copia del tile que está en pantalla durante el giro (sin vuelta del tile en esa ventana)
 assert int(tile_g(T_IN) // TW) == int(tile_g(T_GONE) // TW), "el tile da la vuelta durante el giro del taxi"
 copy_off = round((scr_turn - (tile_g(T_TURN) % TW) - x_turn) / TW) * TW
-turn_svg = f'<g transform="translate({copy_off} 0)">{turn_svg}</g>'
-body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}"><g style="{WALK_VIS}">{turn_svg}</g></g>')
+trk = track(TILE0, NEAR_SPEED, TW, 0, 0)
+turn_front, turn_back = (f'<g style="{trk}"><g style="{WALK_VIS}"><g transform="translate({copy_off} 0)" style="animation:{k_} {T}s infinite linear">{g_}</g></g></g>'
+                         for k_, g_ in (("turnF", turn_side + turn_rear), ("turnB", turn_rear)))
+body.append(turn_back)
 
 # ============================================================ extras: la gente de la calle
 # Mismo criterio que los protagonistas (dibujo a 4x, telas con caída, luz de adelante y arriba) pero con
@@ -3336,37 +3342,46 @@ LANES = [  # (base y, sentido, k: vueltas por ciclo, vehículos [(tipo, largo, c
 ]
 
 
-def taxi_screen_x(t):                          # posición en pantalla del taxi que dobla mientras se acerca
-    return -40 + (scr_turn + 40) * (t - T_IN) / (T_TURN - T_IN)
+def taxi_ahead(t):
+    """Tramo de pantalla que ocupa el taxi en el carril cercano, hasta que dobla."""
+    if not T_IN <= t <= T_TURN:
+        return None
+    x = np.interp(t, [T_IN, T_TURN - .5, T_TURN], [x_start, x_turn - 3, x_turn]) + scr_turn - x_turn - NEAR_SPEED * (T_TURN - t)
+    return x - 38, x + 38
 
 
-def lane_phase(vehs, v):
-    """Desfasaje del carril cercano que deja un hueco libre para el taxi que dobla."""
-    gaps = CSPAN / len(vehs)
-    for off in np.arange(0, gaps, 1.0):
-        ok = True
-        for t in np.arange(T_IN, T_TURN + .01, .1):
-            tx = taxi_screen_x(t)
-            for j in range(len(vehs)):
-                cx = ((j * gaps + off + v * eff(t)) % CSPAN) - CMARG
-                if abs(cx - tx) < 86:
-                    ok = False; break
-            if not ok:
-                break
-        if ok:
-            return off
-    return 0.0
+def taxi_beyond(t):
+    """Tramo que ocupa al cruzar el carril lejano y alejarse por la transversal, mientras se lo sigue de cerca."""
+    if not T_TURN <= t <= T_TURN + 1.6:
+        return None
+    z = z_a * np.exp(kz * (t - T_TURN))
+    x = VPX + F * X_LANE / z + scr_turn - x_turn + NEAR_SPEED * (t - T_TURN)
+    return x - 13 * z_a / z, x + 13 * z_a / z
+
+
+def lane_slots(vehs, v, taxi, hole=150):
+    """Posiciones iniciales de un carril: un hueco grande, puesto donde pasa el taxi, y el resto repartido parejo."""
+    gap = (CSPAN - hole - sum(ln for _, ln, _ in vehs)) / (len(vehs) - 1)
+    xs = [sum(ln + gap for _, ln, _ in vehs[:j]) for j in range(len(vehs))]
+    zones = [(t, taxi(t)) for t in np.arange(T_IN, T_GONE, .05) if taxi(t)]
+
+    def room(off):                             # distancia mínima entre el taxi y cualquier vehículo del carril
+        return min(max(a - (c + ln), c - b) for t, (a, b) in zones for x, (_, ln, _) in zip(xs, vehs)
+                   for c in [(x + off + v * eff(t)) % CSPAN - CMARG])
+    off = max(np.arange(0, CSPAN, 4.0), key=room)
+    assert room(off) > 0, "un vehículo se superpone con el taxi que dobla"
+    return [x + off for x in xs]
 
 
 for ly, dirn, k, vehs in LANES:
     v = k * CSPAN / WALK                       # mismo ritmo en cada carril: no se pisan entre sí
-    gaps = CSPAN / len(vehs)
-    phase = lane_phase(vehs, v) if dirn > 0 else 0.0
-    for j, (kind, ln, col) in enumerate(vehs):
+    if dirn > 0:
+        body.append(turn_front)
+    xs = lane_slots(vehs, v, taxi_ahead if dirn > 0 else taxi_beyond)
+    for x0, (kind, ln, col) in zip(xs, vehs):
         if kind != "bus":
             random.choice(VEH_COLS)            # (mismo consumo aleatorio que antes, para no mover el resto de la escena)
         im = road_vehicle(kind, ln, col, dirn)
-        x0 = j * gaps + phase
         body.append(f'<g style="{track(x0, v, CSPAN, CMARG, ly)}"><g style="{WALK_VIS}">{ground_shadow(ln)}{image(im, 0, -lh(im) + 2)}'
                     f'{spinning_wheels(im, v - NEAR_SPEED, 0, -lh(im) + 2)}</g></g>')
 
