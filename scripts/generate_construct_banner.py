@@ -629,10 +629,57 @@ def _band(mask, base, stops, y0, y1):
     return np.clip(np.array(base, float)[None, None] * k[:, None, None], 0, 255)
 
 
+VEH_RATIO = {"sedan": .31, "taxi": .31, "police": .31, "van": .42, "bus": .27}
+VEH_WHEELS = {"bus": ([(.16, .87), (.74, .87)], .12), "van": ([(.165, .83), (.82, .83)], .165)}   # (centros, radio / alto)
+CAR_WHEELS = ([(.19, .79), (.8, .79)], .195)
+SPOKES, SPIN_N = 5, 6                                    # cuadros para girar un rayo (72°); después se repite
+WHEEL_CSS = []                                           # aparte de css: no altera los desfasajes ligados a len(css)
+
+
+def draw_rim(d, cx, cy, r, ang=0.0):
+    """Llanta de cinco rayos girada `ang` radianes."""
+    disc = lambda k, c: d.ellipse([cx - r * k, cy - r * k, cx + r * k, cy + r * k], fill=c)
+    disc(.66, (146, 152, 152)); disc(.56, (44, 48, 50))
+    for i_ in range(SPOKES):
+        a_ = i_ * 2 * np.pi / SPOKES - np.pi / 2 + ang
+        limb(d, (cx, cy), (cx + np.cos(a_) * r * .56, cy + np.sin(a_) * r * .56), r * .26, r * .2, (150, 156, 156))
+    disc(.2, (96, 102, 104)); disc(.09, (30, 32, 34))
+
+
+def spinning_wheels(im, length, kind, speed, x, y, flip=False, res=S):
+    """Llantas animadas para superponer a un vehículo `im` (de vehicle_side) ubicado en (x, y).
+    speed: px/s respecto del asfalto; define la vuelta para que la rueda no patine."""
+    VSr = VS * res
+    ratio = VEH_RATIO[kind]
+    L, Hh = length * VSr, length * ratio * VSr
+    top_pad = int(Hh * (.14 if kind in ("taxi", "police") else .02))
+    wheels, rk = VEH_WHEELS.get(kind, CAR_WHEELS)
+    r = Hh * rk
+    dur = (2 * np.pi / SPOKES) * (r / VSr) / abs(speed)  # tiempo en avanzar un rayo
+    out = ""
+    for i in range(SPIN_N):
+        big = Image.new("RGBA", (int(L), int(Hh) + top_pad + VSr * 2), (0, 0, 0, 0)); d = ImageDraw.Draw(big)
+        for wx, wy in wheels:                            # el sprite mira a la izquierda: avanza girando antihorario
+            draw_rim(d, wx * L, wy * Hh + top_pad, r, -i / SPIN_N * 2 * np.pi / SPOKES)
+        fr = _finish(big, im.width, im.height)
+        if flip:
+            fr = fr.transpose(Image.FLIP_LEFT_RIGHT)
+        cells = "".join(image(fr.crop((a, 0, b, fr.height)), x + a / res, y) for a, b in
+                        ((0, fr.width // 2), (fr.width // 2, fr.width)))      # una imagen chica por rueda
+        out += f'<g opacity="{1 if i == 0 else 0}" style="animation:sp{i} {dur:.4f}s infinite steps(1)">{cells}</g>'
+    return out
+
+
+for i_ in range(SPIN_N):
+    a0_, a1_ = i_ / SPIN_N * 100, (i_ + 1) / SPIN_N * 100
+    WHEEL_CSS.append(f"@keyframes sp{i_}{{0%,100%{{opacity:0}}{a0_:.2f}%,{a1_ - .01:.2f}%{{opacity:1}}{min(a1_, 99.995):.3f}%{{opacity:0}}}}"
+                     if i_ else f"@keyframes sp0{{0%,{a1_ - .01:.2f}%{{opacity:1}}{a1_:.2f}%,100%{{opacity:0}}}}")
+
+
 def vehicle_side(length, body, kind="sedan", res=S):
     """Vehículo de perfil mirando a la izquierda. Altura con proporción real (auto ~1.45 m x 4.6 m)."""
     VSr = VS * res                                      # supermuestreo sobre la resolución final
-    ratio = {"sedan": .31, "taxi": .31, "police": .31, "van": .42, "bus": .27}[kind]
+    ratio = VEH_RATIO[kind]
     L, Hh = length * VSr, length * ratio * VSr
     top_pad = int(Hh * (.14 if kind in ("taxi", "police") else .02))
     size = (int(L), int(Hh) + top_pad + VSr * 2)
@@ -694,7 +741,6 @@ def vehicle_side(length, body, kind="sedan", res=S):
         ln([(.0, .3), (-.01, .3)], (30, 30, 30), 2)
         box(0, .7, .024, .77, (240, 236, 206)); box(.978, .56, 1, .68, (150, 32, 34))
         box(0, .82, 1, .88, (40, 44, 44))
-        wheels, r = [(.16, .87), (.74, .87)], Hh * .12
     else:
         van = kind == "van"
         if van:
@@ -704,7 +750,6 @@ def vehicle_side(length, body, kind="sedan", res=S):
                        [(.565, .08), (.745, .08), (.745, .335), (.565, .335)], [(.765, .08), (.945, .08), (.955, .1), (.96, .335), (.765, .335)]]
             shield = [(.165, .34), (.262, .085), (.28, .085), (.198, .34)]
             belt, sill, seams, handles = .36, .84, (.2, .382, .555, .755), (.345, .405)
-            wheels, r = [(.165, .83), (.82, .83)], Hh * .165
         else:
             shell = [(0, .61), (.004, .51), (.02, .455), (.1, .42), (.27, .385), (.325, .355), (.425, .085), (.47, .04), (.56, .025),
                      (.65, .035), (.705, .075), (.795, .325), (.835, .36), (.95, .38), (.992, .42), (1, .5), (1, .7), (.985, .79),
@@ -713,7 +758,6 @@ def vehicle_side(length, body, kind="sedan", res=S):
                        [(.57, .075), (.65, .085), (.668, .1), (.712, .34), (.57, .345)], [(.688, .12), (.7, .125), (.765, .335), (.73, .34)]]
             shield = [(.335, .35), (.428, .1), (.44, .105), (.36, .35)]
             belt, sill, seams, handles = .37, .79, (.335, .56, .725), (.515, .685)
-            wheels, r = [(.19, .79), (.8, .79)], Hh * .195
         # chapa: techo claro, reflejo bajo la cintura, quiebre a media puerta y zócalo en sombra
         fill(shell, body, [(0, 1.3), (.08, 1.12), (.42, 1.0), (.47, 1.38), (.53, 1.12), (.66, .98), (.68, .74), (.84, .62), (1, .4)], .02, sill)
         up = [p for p in shell if p[1] < belt + .1 and p[0] not in (0, 1)]
@@ -766,17 +810,16 @@ def vehicle_side(length, body, kind="sedan", res=S):
             d.rectangle([L * .518, top_pad - Hh * .08, L * .582, top_pad + Hh * .0], fill=(236, 226, 180))
             for x_ in np.arange(.345, .72, .02):                                                           # damero
                 box(x_, .5, x_ + .01, .525, (30, 30, 30)); box(x_ + .01, .525, x_ + .02, .55, (30, 30, 30))
+    wheels, rk = VEH_WHEELS.get(kind, CAR_WHEELS)
+    r = Hh * rk
     for wx, wy in wheels:                                                                                   # ruedas
         cx, cy = wx * L, wy * Hh + top_pad
         disc = lambda k, c: d.ellipse([cx - r * k, cy - r * k, cx + r * k, cy + r * k], fill=c)
         if kind != "bus":
             d.pieslice([cx - r * 1.28, cy - r * 1.28, cx + r * 1.28, cy + r * 1.28], 180, 360, fill=_shade(body, 1.2))   # labio
         d.pieslice([cx - r * 1.19, cy - r * 1.19, cx + r * 1.19, cy + r * 1.19], 178, 362, fill=(10, 11, 12))
-        disc(1, (20, 21, 22)); disc(.9, (32, 34, 35)); disc(.7, (14, 15, 16)); disc(.66, (146, 152, 152)); disc(.56, (44, 48, 50))
-        for i_ in range(5):                                                                                # llanta de cinco rayos
-            a_ = i_ * 2 * np.pi / 5 - np.pi / 2
-            limb(d, (cx, cy), (cx + np.cos(a_) * r * .56, cy + np.sin(a_) * r * .56), r * .26, r * .2, (150, 156, 156))
-        disc(.2, (96, 102, 104)); disc(.09, (30, 32, 34))
+        disc(1, (20, 21, 22)); disc(.9, (32, 34, 35)); disc(.7, (14, 15, 16))
+        draw_rim(d, cx, cy, r)
     return _finish(im, int(im.width / VS), int(im.height / VS))
 
 
@@ -2233,7 +2276,8 @@ for i in range(17):
                   f"{VPY + F * HC / z:.2f}px) scale({z_a / z:.4f})}}")
 frames.append(f"100%{{opacity:0;transform:translate({VPX:.1f}px,{VPY}px) scale(.02)}}")
 css.append(f"@keyframes {kb}{{{''.join(frames)}}}")
-turn_svg = (f'<g style="animation:{ka} {T}s infinite linear">{image(side, -lw(side) / 2, -lh(side))}</g>'
+turn_svg = (f'<g style="animation:{ka} {T}s infinite linear">{image(side, -lw(side) / 2, -lh(side))}'
+            f'{spinning_wheels(side, 76, "taxi", (x_turn - x_start) / (T_TURN - T_IN), -lw(side) / 2, -lh(side), flip=True)}</g>'
             f'<g style="animation:{kb} {T}s infinite linear">{image(rear, -lw(rear) / 2, -lh(rear))}</g>')
 # va solo en la copia del tile que está en pantalla durante el giro (sin vuelta del tile en esa ventana)
 assert int(tile_g(T_IN) // TW) == int(tile_g(T_GONE) // TW), "el tile da la vuelta durante el giro del taxi"
@@ -2383,7 +2427,8 @@ for ly, dirn, k, vehs in LANES:
         if dirn > 0:
             im = im.transpose(Image.FLIP_LEFT_RIGHT)
         x0 = j * gaps + phase
-        spr = (f'<g style="{WALK_VIS}">{image(im, 0, -lh(im) + 2)}</g>'
+        spr = (f'<g style="{WALK_VIS}">{image(im, 0, -lh(im) + 2)}'
+               f'{spinning_wheels(im, ln, kind, v - NEAR_SPEED, 0, -lh(im) + 2, flip=dirn > 0)}</g>'
                f'<g opacity="0" style="{FRZ_VIS}">{image(frozen(im), 0, -lh(im) + 2)}</g>')
         body.append(f'<g style="{track(x0, v, CSPAN, CMARG, ly)}">{spr}</g>')
 
@@ -3227,7 +3272,7 @@ body.append(rect(0, 0, W, H, "url(#vig)"))
 body.append(rect(0, 0, W, 6, "#000") + rect(0, H - 6, W, 6, "#000"))
 
 svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{OUT_W}" height="{OUT_H}" '
-       f'shape-rendering="crispEdges"><defs>{"".join(defs)}</defs><style>{"".join(css)}</style>'
+       f'shape-rendering="crispEdges"><defs>{"".join(defs)}</defs><style>{"".join(css + WHEEL_CSS)}</style>'
        f'{rect(0, 0, W, H, "#05060c")}{"".join(body)}</svg>')
 out = ROOT / "assets" / "lucas-himelfarb-construct.svg"
 out.write_text(svg)
