@@ -1407,8 +1407,8 @@ def street_corridor():
 
     SS = 2                                                # supermuestreo 2x2 por píxel dibujado: diagonales sin escalones
     rows, cols = AVE_TOP + 4, GW
-    R_, C_ = rows * S, cols * S
-    py, px = np.meshgrid((np.arange(R_ * SS) + .5) / (S * SS), GX + (np.arange(C_ * SS) + .5) / (S * SS), indexing="ij")
+    R_, C_ = rows * BS, cols * BS
+    py, px = np.meshgrid((np.arange(R_ * SS) + .5) / (BS * SS), GX + (np.arange(C_ * SS) + .5) / (BS * SS), indexing="ij")
     dx, dy = px - VPX, py - VPY
     adx = np.abs(dx)
     sgn = np.where(dx < 0, -1, 1)
@@ -1416,64 +1416,49 @@ def street_corridor():
     rgb = np.zeros(px.shape + (3,))
     hit = np.zeros(px.shape, bool)
 
-    def put(mask, z, color):
+    def put(mask, z, paint):
+        """Pinta lo que queda delante de lo ya dibujado; paint recibe sólo esos píxeles."""
         m = mask & (z < best)
-        best[m] = z[m]
-        rgb[m] = color[m] if color.ndim == 3 else color
-        hit[m] = True
+        if m.any():
+            best[m] = z[m]; rgb[m] = paint(m); hit[m] = True
 
     with np.errstate(divide="ignore", invalid="ignore"):
-        # piso: calzada, cordón, vereda
         zg = np.where(dy > 1e-6, F * HC / dy, np.inf)
         X = adx * zg / F
-        g = np.zeros(px.shape + (3,)) + (64, 70, 68)
-        g[X > WR] = (190, 196, 180)
-        g[X > WR + 1.2] = (150, 158, 140)
-        dash = (X < 1.4) & ((zg % 50) < 24) & (zg > Z0 + 8)
-        g[dash] = (210, 204, 150)
-        far_xw = (zg >= 86) & (zg < Z0 - .5) & zebra(sgn * X)                                    # senda de enfrente
-        g[far_xw] = (226, 228, 214)
-        stop_far = (zg >= 105.5) & (zg < 108.5) & (X < WR - .3)                              # línea de detención (ambos carriles)
-        g[stop_far] = (236, 238, 228)
-        g[(X <= WR) & (X > WR - 1.5)] -= 10                   # sombra del cordón
-        put(np.isfinite(zg), zg, g)
+
+        def ground(m):                                    # calzada gastada, cordón y vereda de losas
+            z, x, sx = zg[m], X[m], (sgn * X)[m]; near_z = np.exp(-(z - Z0) / 500); n = vnoise(sx, z, 6, 40, 20) * .6 + vnoise(sx, z, 1.2, 6, 21) * .4
+            g = np.array([66, 71, 69.]) * (.92 + .18 * (n - .5) + .07 * np.exp(-((x - WR * .3) / 3) ** 2) + .07 * np.exp(-((x - WR * .72) / 3) ** 2) - .09 * np.exp(-((x - WR * .5) / 2.4) ** 2))[..., None]
+            wear = np.clip((n - .22) * 3, .35, 1)
+            for on, col in ((np.abs(x) < .32 * 2, (196, 182, 120)), ((z >= 86) & (z < Z0 - .5) & zebra(sx), (208, 210, 196)), ((z >= 105.5) & (z < 108.5) & (x < WR - .3), (212, 214, 202))):
+                a = on * wear * (((z % 50) < 24) & (z > Z0 + 8) if col[2] == 120 else 1); g = g * (1 - a[..., None]) + np.array(col, float) * a[..., None]
+            g = g * np.where((x <= WR) & (x > WR - 1.6), .72, 1)[..., None]
+            sw = np.array([152, 154, 144.]) * (.93 + .14 * n + .05 * (lat(np.floor(z / 9), np.floor(x / 6)) - .5))[..., None]; jt = ((z % 9) < .5) | ((np.abs(x - WR - 7) < .16)); sw = np.where(jt[..., None], sw * (1 - .34 * near_z)[..., None], sw)
+            sw = sw * np.interp(x, [WC - 3, WC], [1, .7])[..., None]
+            g = np.where((x > WR)[..., None], np.array([188, 188, 178.]) * np.interp(x, [WR, WR + .3, WR + 1.2], [.66, 1.06, .96])[..., None], g)
+            return np.where((x > WR + 1.3)[..., None], sw, g)
+        put(np.isfinite(zg), zg, ground)
 
         for side, x0, z0, z1, hb, col, bid, aw, kind in boxes:
             on = sgn == side
-            light = 1.08 if side < 0 else .74                 # una vereda al sol, la otra a la sombra
-            # fachada a la calle (plano X = x0)
-            zf = F * x0 / adx
+            light = 1.0 if side < 0 else .7                   # una vereda al sol, la otra a la sombra
+            zf = F * x0 / adx                                 # fachada a la calle (plano X = x0)
             hf = HC - dy * zf / F                             # altura sobre el piso
-            mf = on & (zf >= z0) & (zf < z1) & (hf >= 0) & (hf <= hb)
-            if mf.any():
-                u, v = zf - z0, hf
-                det = np.exp(-(zf - Z0) / 900)     # el detalle se esfuma con la distancia
-                c = facade(u, v, hb, col * light, aw, det, bid, kind, corner_edge=(z0 == Z0))
-                put(mf, zf, c)
-            # cara de frente (plano z = z0, mira a la cámara)
-            xf = adx * z0 / F
+            put(on & (zf >= z0) & (zf < z1) & (hf >= 0) & (hf <= hb), zf,
+                lambda m: facade(zf[m] - z0, hf[m], hb, col, aw, np.exp(-(zf[m] - Z0) / 900), bid, kind, corner_edge=(z0 == Z0)) * light * np.interp(hf[m], [0, 26], [.8, 1])[..., None])
+            xf = adx * z0 / F                                 # cara de frente (plano z = z0, mira a la cámara)
             hz = HC - dy * z0 / F
-            mz = on & (xf >= x0) & (xf <= x0 + 80) & (hz >= 0) & (hz <= hb)
-            if mz.any():
-                u, v = xf - x0, hz
-                det = np.exp(-(z0 - Z0) / 900)
-                c = facade(u, v, hb, col * (.9 if side < 0 else .84), aw, det, bid, kind, corner_edge=True)
-                put(mz, np.full(px.shape, z0, float), c)
-            # techo (visible solo en edificios más bajos que la cámara)
-            if hb < HC:
-                zr = np.where(dy > 1e-6, F * (HC - hb) / dy, np.inf)
-                xr = adx * zr / F
-                mr = on & (zr >= z0) & (zr < z1) & (xr >= x0) & (xr <= x0 + 80)
-                if mr.any():
-                    c = np.broadcast_to(col * 1.14, px.shape + (3,)).copy()
-                    c = np.where(((xr - x0) < 1.6)[..., None], c + 22, c)                  # parapeto
-                    c = np.where(((((zr - z0) % 40) < 6) & ((xr - x0) > 18) & ((xr - x0) < 30))[..., None], c * .7, c)  # tanques
-                    put(mr, zr, c)
+            put(on & (xf >= x0) & (xf <= x0 + 80) & (hz >= 0) & (hz <= hb), np.full(px.shape, z0, float),
+                lambda m: facade(xf[m] - x0, hz[m], hb, col, aw, np.exp(-(z0 - Z0) / 900), bid, kind, corner_edge=True) * (.88 if side < 0 else .8))
+            if hb < HC:                                       # techo (sólo en edificios más bajos que la cámara)
+                zr = np.where(dy > 1e-6, F * (HC - hb) / dy, np.inf); xr = adx * zr / F
+                put(on & (zr >= z0) & (zr < z1) & (xr >= x0) & (xr <= x0 + 80), zr, lambda m: np.broadcast_to(col * 1.1, (int(m.sum()), 3)))
 
     t = 1 - np.exp(-np.clip(best - Z0, 0, None) / 1100)
     haze = np.array([196, 210, 186], float)
     fine = np.clip(rgb * (1 - t[..., None]) + haze * t[..., None], 0, 255)
-    sky_bg = np.repeat(np.repeat(far_rgb[:R_, GX * S:(GX + GW) * S], SS, 0), SS, 1)   # lo que se ve detrás: el cielo
+    k_ = BS // S * SS
+    sky_bg = np.repeat(np.repeat(far_rgb[:rows * S, GX * S:(GX + GW) * S], k_, 0), k_, 1)   # lo que se ve detrás: el cielo
     fine = np.where(hit[..., None], fine, sky_bg)
     out = np.zeros((R_, C_, 4))
     out[..., :3] = fine.reshape(R_, SS, C_, SS, 3).mean((1, 3))
@@ -1485,41 +1470,17 @@ corr, cy0 = street_corridor()
 # fila de autos esperando el semáforo (carril de mano contraria, vistos de frente con los faros prendidos)
 QW = 15                                                  # ancho de un auto a la distancia z0
 for zq, colq in sorted([(112, VEH_COLS[2]), (150, VEH_COLS[1]), (198, VEH_COLS[0]), (262, VEH_COLS[5])], reverse=True):
-    car = vehicle_end(max(4, QW * Z0 / zq), colq)
+    car = vehicle_end(max(4, QW * Z0 / zq), colq, res=BS)
     ca = np.asarray(car, dtype=float).copy()
-    qx = int(round((VPX + F * (-WR * .5) / zq - GX) * S - car.width / 2))
-    qy = int(round((VPY + F * HC / zq - cy0) * S - car.height))
+    qx = int(round((VPX + F * (-WR * .5) / zq - GX) * BS - car.width / 2))
+    qy = int(round((VPY + F * HC / zq - cy0) * BS - car.height))
     t_h = 1 - np.exp(-(zq - Z0) / 1100)
     ca[..., :3] = ca[..., :3] * (1 - t_h) + np.array([196, 210, 186]) * t_h
     ys_q, xs_q = np.nonzero(ca[..., 3] > 0)
     ty_, tx_ = ys_q + qy, xs_q + qx
     ok_ = (ty_ >= 0) & (ty_ < corr.shape[0]) & (tx_ >= 0) & (tx_ < corr.shape[1])
     corr[ty_[ok_], tx_[ok_], :3] = ca[ys_q[ok_], xs_q[ok_], :3]; corr[ty_[ok_], tx_[ok_], 3] = 255
-# alumbrado público en las veredas de la calle transversal, en perspectiva
-LS = 3                                                   # postes dibujados a 3x y reducidos (sin escalones)
-K_L = LS * S                                             # píxeles del lienzo de postes por píxel lógico
-lamp_cv = Image.new("RGBA", (corr.shape[1] * LS, corr.shape[0] * LS), (0, 0, 0, 0)); ld = ImageDraw.Draw(lamp_cv)
-for zl in sorted(np.arange(118, 2600, 95), reverse=True):
-    t_h = 1 - np.exp(-(zl - Z0) / 1100)
-    pole = tuple(int(v) for v in np.array([44, 50, 48]) * (1 - t_h) + np.array([196, 210, 186]) * t_h) + (255,)
-    head = tuple(int(v) for v in np.array([226, 230, 210]) * (1 - t_h) + np.array([196, 210, 186]) * t_h) + (255,)
-    wdt = max(1, round(1.4 * Z0 / zl * K_L))
-    for sd in (-1, 1):
-        Xl = sd * (WR + 4)
-        xb = (VPX + F * Xl / zl - GX) * K_L
-        yb, yt = (VPY + F * HC / zl - cy0) * K_L, (VPY + F * (HC - 34) / zl - cy0) * K_L
-        xa = (VPX + F * (Xl - sd * 7) / zl - GX) * K_L
-        hw, hh = 2.2 * Z0 / zl * K_L, max(LS, 1.2 * Z0 / zl * K_L)
-        ld.line([(xb, yb), (xb, yt)], fill=pole, width=wdt)
-        ld.line([(xb, yt), (xa, yt)], fill=pole, width=wdt)
-        ld.rectangle([min(xa, xa + sd * hw), yt, max(xa, xa + sd * hw), yt + hh], fill=head)
-la = np.asarray(lamp_cv.resize((corr.shape[1], corr.shape[0]), Image.BOX), dtype=float)
-lam = la[..., 3:4] / 255
-lrgb = np.where(lam > 0, la[..., :3] / np.maximum(lam, 1e-6), 0)
-corr[..., :3] = corr[..., :3] * (1 - lam) + lrgb * lam
-corr[..., 3] = np.maximum(corr[..., 3], (lam[..., 0] > .35) * 255)
 cm = corr[..., 3] > 0
-corr, cm = (np.repeat(np.repeat(q_, BS // S, 0), BS // S, 1) for q_ in (corr, cm))
 reg = near[cy0 * BS:cy0 * BS + corr.shape[0], GX * BS:GX * BS + corr.shape[1]]
 reg[cm, :3] = corr[cm, :3]; reg[cm, 3] = 255
 
@@ -1609,7 +1570,7 @@ def paint_avenue():
     lane = sum(np.exp(-((g.y - q) / .8) ** 2) for q in (y0 + 4.4, y0 + 8.4, y0 + 10.6, y0 + 14.4)) * .5
     oil = np.exp(-((g.y - y0 - 12.4) / .8) ** 2) + np.exp(-((g.y - y0 - 6.2) / .7) ** 2)
     k = .9 + .16 * (n1 - .5) + .12 * (n2 - .5) + .14 * (n3 - .5) + .1 * lane - .1 * oil * (.4 + n2)
-    k = k * np.interp(g.y, [y0, y0 + .5, y0 + 1.6, GROUND - 2.6, GROUND - 1, GROUND], [.55, .8, 1, 1, .8, .55])
+    k = k * np.interp(g.y, [y0, y0 + .5, y0 + 1.6, GROUND - 2.6, GROUND - 1, GROUND], [.55, .8, 1, 1, .8, .55]) ** (np.abs((g.x - GC) / ((g.y - VPY) / HC)) > WR)    # (la cuneta se corta en el cruce)
     rgb = np.array([66, 71, 69.]) * k[..., None] + ((n3 > .86) * 11)[..., None]
     aX = cross_x(g); z = F * HC / (g.y - VPY); f = (g.y - VPY) / HC
     worn = np.clip((n2 * .55 + n3 * .45 - .3) * 3.6, 0, 1)                             # la pintura salta por manchas
@@ -2814,6 +2775,15 @@ def bishop_lamp(arm):
     return (im, cx) if arm > 0 else (flipped(im), 17 - cx)
 
 
+# las mismas farolas en las veredas de la calle transversal, en perspectiva y con bruma
+cross_l = Image.new("RGBA", (GW * HR, (AVE_TOP + 4) * HR), (0, 0, 0, 0)); lamps_ = {sd: bishop_lamp(-sd) for sd in (-1, 1)}
+for zl in np.arange(118, 1500, 95)[::-1]:
+    t_h = 1 - np.exp(-(zl - Z0) / 1100)
+    for sd, (im_, c_) in lamps_.items():
+        k_ = .92 * Z0 / zl; q_ = np.asarray(im_.resize((max(2, round(im_.width * k_)), max(4, round(im_.height * k_))), Image.BOX)).astype(float).copy()
+        q_[..., :3] = q_[..., :3] * (1 - t_h) + np.array([196, 210, 186]) * t_h; q_[..., 3] = (q_[..., 3] > 84) * 255
+        cross_l.alpha_composite(Image.fromarray(q_.astype(np.uint8), "RGBA"), (max(0, round((VPX + F * sd * (WR + 4) / zl - GX - c_ * k_) * HR)), round((VPY + F * HC / zl) * HR) - q_.shape[0]))
+cross_l.info = dict(res=HR); far_props.insert(0, (cross_l, GX, 0))
 for lx_, arm_ in ((72, -1), (134, 1), (457, -1), (531.5, 1)):             # entre local y local: no tapan los carteles
     im_, c_ = bishop_lamp(arm_); far_props.append((im_, lx_ - c_, FAR_BASE - lh(im_)))
 
