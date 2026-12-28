@@ -444,12 +444,80 @@ def shot_ledge():
     return s
 
 
+# ============================================================ toma 2: la caída
+def near_wall():
+    """Frente de un edificio a pocos metros: cuatro pisos que se repiten, con cuartos encendidos detrás de los vidrios."""
+    w, h = 184, 208; K = 2; k = R * K; im = Image.new("RGB", (w * k, h * k), (30, 41, 45)); d = ImageDraw.Draw(im); r = random.Random(51); B = lambda a, b, c, e, f: d.rectangle([a * k, b * k, c * k - 1, e * k - 1], fill=f); em = Image.new("L", im.size, 0); de = ImageDraw.Draw(em)
+    for fl in range(4):
+        y = fl * 52
+        for i in range(4):
+            x = i * 46 + 5; x1, y0, y1 = x + 36, y + 9, y + 42; on = (fl * 3 + i * 5) % 7 in (0, 3, 4); c = [(222, 176, 112), (160, 204, 170), (134, 182, 190)][(fl + i * 2) % 3]; B(x - 2, y0 - 2, x1 + 2, y1 + 3, (18, 26, 29))
+            if on:
+                for q in range(33):
+                    f = .95 - .5 * q / 33; B(x, y0 + q, x1, y0 + q + 1, tuple(int(v * f) for v in c))
+                B(x + 5, y0 + 5, x1 - 5, y1 - 9, tuple(int(v * .6) for v in c)); B(x + 11, y0 + 1.5, x1 - 11, y0 + 2.8, (250, 250, 226)); dk = tuple(int(v * .2) for v in c)
+                g = (fl + i) % 4
+                if g == 0:                                      # alguien trabaja de noche
+                    d.ellipse([(x + 15) * k, (y0 + 9) * k, (x + 20) * k, (y0 + 15) * k], fill=dk); d.polygon([(q[0] * k, q[1] * k) for q in ((x + 11, y1), (x + 12, y0 + 18), (x + 15.5, y0 + 15), (x + 19.5, y0 + 15), (x + 23, y0 + 18), (x + 24, y1))], fill=dk); B(x + 24, y0 + 17, x + 33, y0 + 24, (176, 232, 214)); B(x + 6, y1 - 8, x1, y1, dk)
+                elif g == 1:
+                    for q in range(5):
+                        B(x + 3 + q * 6.4, y1 - 9 - r.uniform(2, 13), x + 8 + q * 6.4, y1, tuple(int(v * r.uniform(.16, .34)) for v in c))
+                elif g == 2:
+                    for q in range(18):
+                        B(x, y0 + 1 + q * 1.8, x1, y0 + 1.9 + q * 1.8, tuple(int(v * .42) for v in c))
+                else:
+                    B(x, y0, x + 9, y1, tuple(int(v * .5) for v in c)); B(x1 - 8, y0, x1, y1, tuple(int(v * .5) for v in c)); d.polygon([(q[0] * k, q[1] * k) for q in ((x + 17, y0 + 14), (x + 24, y0 + 14), (x + 22, y0 + 8), (x + 19, y0 + 8))], fill=(255, 236, 186)); B(x + 20, y0 + 14, x + 21, y1, dk)
+                de.rectangle([x * k, y0 * k, x1 * k, y1 * k], fill=150)
+            else:
+                for q in range(33):
+                    B(x, y0 + q, x1, y0 + q + 1, (12 + q // 3, 24 + q // 2, 29 + q // 2))
+                d.polygon([(q[0] * k, q[1] * k) for q in ((x + 8, y0), (x + 16, y0), (x + 4, y1), (x, y1), (x, y0 + 20))], fill=(26, 45, 49)); d.polygon([(q[0] * k, q[1] * k) for q in ((x + 20, y0), (x + 22.5, y0), (x + 11, y1), (x + 8.5, y1))], fill=(30, 50, 54))
+            B(x + 17.4, y0, x + 18.6, y1, (20, 29, 32)); B(x, y0 + 21, x1, y0 + 22, (20, 29, 32)); B(x - 2, y1 + 1, x1 + 2, y1 + 3, (66, 84, 84)); B(x - 2, y1 + 3, x1 + 2, y1 + 4.4, (12, 17, 20))
+            if (fl * 5 + i * 3) % 4 == 1:
+                B(x + 8, y1 - 5, x + 24, y1 + 4, (78, 92, 92)); B(x + 8, y1 - 5, x + 24, y1 - 4.2, (128, 148, 144)); B(x + 9.4, y1 - 3, x + 22.6, y1 + 2.6, (24, 32, 35))
+                for q in range(5):
+                    B(x + 9.4, y1 - 2.6 + q * 1.1, x + 22.6, y1 - 2.2 + q * 1.1, (70, 84, 84))
+        B(0, y + 49, w, y + 52, (52, 68, 69)); B(0, y + 49, w, y + 49.5, (104, 130, 124)); B(0, y, w, y + 1.6, (14, 20, 23))
+    B(0, 0, 1.6, h, (92, 122, 116)); B(1.6, 0, 3.4, h, (16, 23, 26)); B(48.2, 0, 50, h, (62, 78, 78)); B(50, 0, 50.8, h, (13, 18, 21)); a = np.asarray(im.resize((w * R, h * R), Image.BOX), float); e = np.asarray(em.resize((w * R, h * R), Image.BOX), float) / 255
+    n = np.asarray(Image.fromarray(fbm(w * R, h * R, 61, base=14).astype(F32), "F"), float); a *= (.74 + .5 * n)[..., None]; wr = lambda q, r_: blur(np.concatenate([q[-240:], q, q[:240]]), r_)[240:-240]
+    a = sum(np.roll(a, q, 0) for q in range(-3, 4)) / 7      # estela vertical
+    a += wr(a * e[..., None], 40) * .5; a *= np.interp(np.arange(w * R) / R, [0, 30, w], [1.05, .9, .6])[None, :, None]
+    return a
+
+
+def falling(t, k=1.):
+    """Cae de espaldas, brazos y piernas sueltos; t recorre un vaivén."""
+    s, c = np.sin(t * 6.283), np.cos(t * 6.283)
+    return pose(up=(-1, 0, -.2 + .03 * s), fwd=(-.2, 0, 1), head=(0, 1, -.3), look=(0, .1, 1), hair=(.1 * c, .75, .8 + .12 * s), ual=(-.9, .3, .5 + .06 * s), fal=(-.4, .5, .9 + .08 * c), uar=(.7, .5, .55 + .06 * c), far=(.3, .7, .9 + .08 * s), thl=(-.12, -1, .32 + .03 * c), shl=(0, -1, .02 - .05 * s), thr=(.12, -1, .62 + .03 * s), shr=(0, -.9, -.42 + .05 * c), ftl=(-.1, -.8, .5), ftr=(.1, -.8, .5))
+
+
+def shot_fall():
+    C = city(23, (-500, 500), (60, 900), lambda x, y: 190); cam = camera((0, 0, 118), 0, -.1, 170, W, 176); far_ = shade(cam, C, dens=520.)
+    css.append("@keyframes fb{from{transform:translateY(0)}to{transform:translateY(-208px)}}@keyframes fc{from{transform:translateY(150px)}to{transform:translateY(-320px)}}")
+    s = f'<g style="animation:faT {T}s infinite linear">{photo(far_)}</g>'; css.append(f"@keyframes faT{{0%,{8 / T * 100:.2f}%{{transform:translateY(0)}}{13 / T * 100:.2f}%,100%{{transform:translateY(-46px)}}}}")
+    w = near_wall(); s += f'<g style="animation:fb 3.6s infinite linear"><g id="nw">{photo(w, 136, 0)}</g><use href="#nw" y="208"/></g>'
+    im = Image.new("RGB", (18 * R, 120 * R), (10, 14, 17)); d = ImageDraw.Draw(im); r = random.Random(9)                       # cartel de neón que pasa pegado a la pared
+    for j in range(6):
+        for _ in range(7):
+            x, y = r.uniform(3, 12), j * 19 + r.uniform(4, 16); q = r.random() < .55; d.line([x * R, y * R, (x + (r.uniform(3, 8) if q else 0)) * R, (y + (0 if q else r.uniform(3, 7))) * R], fill=(255, 92, 84), width=6)
+    d.rectangle([0, 0, 18 * R - 1, 120 * R - 1], outline=(150, 46, 48), width=3); a = np.asarray(im, float); pad = 80; q = np.zeros((a.shape[0] + 2 * pad, a.shape[1] + 2 * pad, 3)); q[pad:-pad, pad:-pad] = a; gl = blur(q, 26); al = np.clip(gl.max(-1) * 1.5, 0, 130); al[pad:-pad, pad:-pad] = 255; gl[...] = (226, 62, 60); gl[pad:-pad, pad:-pad] = a + blur(a, 5) * .7
+    al = np.round(al / 10) * 10; s += f'<g style="animation:fc 5s infinite linear">{image(rgba(gl, al), 117 - 20, 0)}</g>'
+    view = np.array([(1, 0, 0), (0, .12, .99), (0, -.99, .12)]); size, px, cx, cy = (2.5, 1.7), 190, 118, 62; lk = dict(key=(-.3, .75, .5), kc=(150, 190, 184), low=(170, 150, 96), amb=.4, rim=1.)
+    Q = pmap(lambda i: sprite(skeleton(falling(i / 8)), view, size, px, None, 36, **lk), range(8)); css.append("@keyframes sway{0%,100%{transform:translate(0,-1.5px)}50%{transform:translate(1.5px,2px)}}")
+    s += '<g style="animation:sway 4.4s infinite ease-in-out">' + during(8, 11, looped([place(c, a, cx, cy) for c, a, *_ in Q], .12))
+    n = fbm(int(size[0] * px * 2) // 2, int(size[1] * px * 2) // 2, 71, base=7, octaves=3); n = (n - n.min()) / (n.max() - n.min())
+    def ghost(i):
+        c, a, N, _ = Q[(i + 1) % 8]; q = (i + 1) / 17 * 1.08; m = n[:a.shape[0], :a.shape[1]]; on = m < q; band = np.abs(m - q) < 1.2 * np.hypot(*np.gradient(m)); fr = np.clip(1 - np.abs(N[..., 2]), 0, 1) ** 1.8; hi = np.clip(N @ unit((-.4, .7, .5)), 0, 1) ** 10
+        col = np.where(on[..., None], np.array([150, 214, 200.]), c); al = np.where(on, np.round((18 + 150 * fr + 110 * hi) / 12) * 12, 255); col = np.where(band[..., None], (136, 212, 186), col); return place(col, a, cx, cy, a * np.where(band, 255, al))
+    return s + frames(11, 13, pmap(ghost, range(17))) + "</g>"
+
+
 # ============================================================ montaje
 css.append("@keyframes bk{0%,45%{opacity:.9}50%,100%{opacity:.08}}")
 for gid, c, op in (("red", "#ff4038", .9), ("cg", "#1f9a5c", .28)):
     defs.append(f'<radialGradient id="{gid}"><stop offset="0" stop-color="{c}" stop-opacity="{op}"/><stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>')
 defs.append('<radialGradient id="vig" cx=".5" cy=".5" r=".75"><stop offset=".5" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".6"/></radialGradient>')
-SHOTS = ((0, 8, shot_ledge),)
+SHOTS = ((0, 8, shot_ledge), (8, 13, shot_fall))
 for t0, t1, make in SHOTS:
     body.append(during(t0, t1, make()))
 body.append(f'<rect width="{W}" height="{H}" fill="url(#vig)"/>')
