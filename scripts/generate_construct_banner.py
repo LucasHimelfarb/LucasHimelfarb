@@ -580,71 +580,63 @@ def billboard(c, u, v, det, design, width):
 
 
 def grand_entrance(c, u, v, det, base, width):
-    """Entrada monumental Beaux-Arts: columnas acanaladas, entablamento, puerta en arco de bronce."""
-    W_ = width if width else 40.0
-    u_ = u if width else u % 40
-    uc = W_ / 2
-    stone = np.array([226, 222, 210], float)                    # siempre piedra clara
-    zone = v < 60
-    sc = np.broadcast_to(stone, u.shape + (3,)).copy()
-    sc = np.where((((v % 6) < .6) | ((((u_ + (np.floor(v / 6) % 2) * 5) % 10) < .5)))[..., None], sc - 14, sc)
-    steps = v < 3.4
-    sc = np.where(steps[..., None], stone * (1 - .06 * np.floor(v))[..., None] + ((v % 1.15) < .35)[..., None] * -30, sc)
-    DW = 9.0
-    du = u_ - uc
-    # puerta en arco
-    arch_r = np.hypot(du, v - 30)
-    opening = ((np.abs(du) < DW) & (v >= 3.4) & (v < 30)) | ((arch_r < DW) & (v >= 30))
-    ring = ((np.abs(du) < DW + 2) & (v >= 3.4) & (v < 30) & ~opening) | ((arch_r < DW + 2) & (arch_r >= DW) & (v >= 30))
-    sc = np.where(ring[..., None], stone + 18, sc)
-    sc = np.where(((np.abs(du) < 1.6) & (arch_r >= DW - .5) & (arch_r < DW + 2.6) & (v > 36))[..., None], stone + 30, sc)  # clave
-    bronze = np.zeros(u.shape + (3,)) + (146, 104, 50)
-    panel = ((((v - 3.4) % 8.6) > 1.6) & (((v - 3.4) % 8.6) < 7.2)) & (np.abs(du) > 1.4) & (np.abs(du) < DW - 1.4)
-    bronze = np.where(panel[..., None], [112, 78, 38], bronze)
-    bronze = np.where((np.abs(du) < .5)[..., None], [70, 50, 26], bronze)
-    bronze = np.where(((np.abs(du) > .6) & (np.abs(du) < 1.8) & (v > 14) & (v < 18))[..., None], [236, 200, 96], bronze)  # manijas
-    fan = (v >= 26) & opening
-    ang = np.arctan2(v - 30, du)
-    fanc = np.where(((((ang / np.pi) * 9) % 1) < .18)[..., None] | ((arch_r < 2.4) & (v >= 30))[..., None],
-                    [90, 70, 40], [226, 204, 140])
-    fanc = np.where((np.abs(v - 26.5) < .6)[..., None], [90, 70, 40], fanc)
-    door_c = np.where(fan[..., None], fanc, bronze)
-    sc = np.where(opening[..., None], door_c, sc)
-    # profundidad: la puerta está hundida y las columnas arrojan sombra sobre el muro
-    sc = np.where((opening & ((du < -DW + 1.8) | (arch_r > DW - 1.8) & (v >= 30)))[..., None], sc * .55, sc)
-    sc = np.where((opening & (np.abs(du) < DW) & (v < 26) & (v > 23.6))[..., None], sc * .6, sc)
-    for off in (DW + 7, DW + 19):
-        for sgn_ in (-1, 1):
-            q_ = u_ - (uc + sgn_ * off)
-            sc = np.where(((q_ > 2) & (q_ < 5) & (v >= 3.4) & (v < 50))[..., None], sc * .74, sc)
-    sc = np.where(((v >= 46.4) & (v < 50) & ~opening)[..., None], sc * .8, sc)
-    # columnas acanaladas con base y capitel
-    for off in (DW + 7, DW + 19):
-        for sgn_ in (-1, 1):
-            cx_ = uc + sgn_ * off
-            if cx_ < 3 or cx_ > W_ - 3:
-                continue
-            dx_ = u_ - cx_
-            shaft = (np.abs(dx_) < 2.6) & (v >= 5.4) & (v < 46)
-            col_c = np.where((((dx_ + 2.6) % 1.3) < .4)[..., None], stone - 26, stone + 10)
-            col_c = col_c + (dx_ < -1.2)[..., None] * 14 - (dx_ > 1.4)[..., None] * 22                  # volumen
-            sc = np.where(shaft[..., None], col_c, sc)
-            sc = np.where(((np.abs(dx_) < 3.6) & (v >= 3.4) & (v < 5.4))[..., None], stone + 6, sc)       # base
-            sc = np.where(((np.abs(dx_) < 3.8) & (v >= 46) & (v < 50))[..., None], stone + 20, sc)       # capitel
-            sc = np.where(((np.abs(np.abs(dx_) - 3) < .7) & (v >= 47) & (v < 49))[..., None], stone - 40, sc)  # volutas
-    # faroles a los lados de la puerta
-    for sgn_ in (-1, 1):
-        lx_ = uc + sgn_ * (DW + 3.6)
-        lam = (np.abs(u_ - lx_) < 1.3) & (v >= 22) & (v < 27)
-        sc = np.where(lam[..., None], [236, 210, 140], sc)
-        sc = np.where(((np.abs(u_ - lx_) < 1.6) & ((np.abs(v - 21.6) < .5) | (np.abs(v - 27.3) < .5)))[..., None], [30, 30, 32], sc)
-    # entablamento: arquitrabe, friso con triglifos y cornisa con dentículos
-    sc = np.where(((v >= 50) & (v < 52))[..., None], stone + 14, sc)
-    sc = np.where(((v >= 52) & (v < 56) & ((u_ % 5) < 1.2))[..., None], stone - 24, sc)
-    sc = np.where(((v >= 54.4) & (v < 56))[..., None], sc * .68, sc)                     # sombra de la cornisa
-    sc = np.where(((v >= 56) & (v < 58.5))[..., None], stone + 24, sc)
-    sc = np.where(((v >= 56.6) & (v < 57.6) & ((u_ % 2.2) < 1))[..., None], stone - 30, sc)
-    return np.where(zone[..., None], c * (1 - det) + sc * det, c)
+    """Entrada monumental Beaux-Arts: columnas jónicas acanaladas, archivolta con clave, puerta de bronce hundida, montante
+    en abanico, faroles y entablamento con dentículos."""
+    W_ = width if width else 40.0; u_ = u if width else u % 40; uc = W_ / 2; DW = 9.0; du = u_ - uc; ad = np.abs(du)
+    stone = np.array([218, 213, 199.]); f = Face(u, stone, 1.0)
+    r_ = np.floor(v / 5.6); uo = u_ + (r_ % 2) * 5.5; q, w = v % 5.6, uo % 11                                              # sillares
+    f.mul(True, .93 + .1 * lat(r_ + 7, np.floor(uo / 11))); f.mul(True, .91 + .15 * (vnoise(u_, v, 8, 12, 8) * .6 + vnoise(u_, v, 2, 3, 9) * .4))
+    f.mul((q < .24) | (w < .22), .66); f.mul(((q > .24) & (q < .5)) | ((w > .22) & (w < .45)), 1.06); f.mul(v < 14, np.interp(v, [3, 14], [.86, 1]))
+    offs = [uc + s * o for o in (DW + 7, DW + 19) for s in (-1, 1) if 3 <= uc + s * o <= W_ - 3]
+    for cx in offs:                                                                                                       # sombra que arrojan las columnas
+        k = u_ - cx; f.mul((v > 3.4) & (v < 50) & (k > 0) & (k < 7), np.interp(k, [0, 2.6, 4.6, 7], [.6, .6, .76, 1]))
+    f.mul((v > 42) & (v < 50), np.interp(v, [42, 50], [1, .7]))
+    # archivolta: molduras concéntricas, dovelas y clave
+    ar = np.hypot(du, v - 30); rad = np.where(v >= 30, ar, ad); m = rad - DW; ring = (m >= 0) & (m < 3) & (v >= 3.4)
+    f.mix(ring, stone * (np.interp(m, [0, .35, .4, 1.3, 1.4, 2.2, 2.3, 2.8, 3], [.62, 1.14, .84, 1.06, .78, 1.12, .92, 1.14, .8]) * np.where(du < 0, 1.03, np.interp(v, [30, 39], [.86, 1])))[..., None])
+    ang = np.degrees(np.arctan2(v - 30, du)); f.mul(ring & (v >= 30) & (((ang + 7.5) % 15) < .9), .66); f.mul(ring & (v < 30) & (((v - 3.4) % 5.3) < .22), .66); f.mul((m >= 3) & (m < 4.2) & (v > 3.4) & (du > 0), np.interp(m, [3, 4.2], [.74, 1]))
+    ky = (ad < 1.35 + .13 * (v - 38.4)) & (v > 38.2) & (v < 43.6); f.mix(ky, stone * np.interp(du, [-1.9, -1.2, .6, 1.9], [1.2, 1.12, 1.0, .72])[..., None]); f.mul(ky & (np.abs(ad - .6) < .12), .72); f.mul(ky & (v > 42.7), 1.12)
+    # hueco: derrame de piedra, puerta de bronce, montante
+    op = (rad < DW) & (v >= 3.4); f.mix(op, stone * np.where(du < 0, .46, .8)[..., None] * np.where((v > 30), .72, 1)[..., None]); IW = DW - 1.3; ins = (rad < IW) & (v >= 3.4)
+    br = np.array([124, 90, 48.]) * (.74 + .4 * vnoise(u_, v, 1.6, 5, 11) + .12 * np.cos(ad * 1.2))[..., None]
+    f.mix(ins, br)
+    for x0, x1 in ((-IW + .9, -.75), (.75, IW - .9)):
+        for y0, y1 in ((4.6, 9.4), (10.2, 17.4), (18.2, 24.6)):
+            i_, dk, lt = bevel(du, v, x0, x1, y0, y1, .38); f.mul(i_, .74); f.mul(dk, .5); f.mul(lt, 1.75)
+            i_, dk, lt = bevel(du, v, x0 + .9, x1 - .9, y0 + .9, y1 - .9, .26); f.mul(i_, 1.22); f.mul(dk, 1.4); f.mul(lt, .6)
+            rs = np.hypot(du - (x0 + x1) / 2, v - (y0 + y1) / 2); f.mul(ins & (rs < 1.05), np.interp(rs, [0, .4, .5, .8, 1.05], [1.7, 1.4, .6, 1.5, .7]))
+    f.mix(ins & (ad < .2), [26, 20, 14]); f.mul(ins & (v < 5.2), 1.2)
+    for s in (-1, 1):                                                                                                     # tiradores
+        k = du - s * 1.25; f.mul(ins & (np.abs(k - .35) < .3) & (v > 11.6) & (v < 17.6), .5); f.mix(ins & (np.abs(k) < .3) & (v > 12) & (v < 18), np.array([232, 202, 124]) * np.interp(k, [-.3, -.1, .3], [.8, 1.1, .6])[..., None])
+    tr = ins & (v >= 25.4) & (v < 27.6); f.mix(tr, np.array([148, 110, 60]) * np.interp(v, [25.4, 25.7, 26.2, 27.2, 27.6], [.45, .8, 1.0, 1.3, .7])[..., None]); f.mul(tr & (np.abs(v - 26.4) < .4) & ((u_ % 1.1) < .5), .6)
+    fan = ins & (v >= 27.6); a2 = np.degrees(np.arctan2(v - 27.6, du)); r2 = np.hypot(du, v - 27.6); pane = lat(np.floor(a2 / 20), np.floor(r2 / 5.4))
+    f.mix(fan, np.array([232, 200, 134.]) * (np.interp(r2, [0, 3, 10], [1.1, 1.0, .6]) * (.84 + .24 * pane))[..., None]); f.mul(fan & (((du + v) % 6) < .9), 1.12)
+    bars = fan & ((np.abs((a2 + 10) % 20 - 10) * np.pi / 180 * r2 < .17) & (r2 > 2.3) | (np.abs(r2 - 2.5) < .26) | (np.abs(r2 - 6.4) < .2) | (r2 < 1.1)); f.mix(bars, [70, 52, 32])
+    f.mul(op & (v < 30), np.interp(du + DW, [0, 2.4, 4.2], [.62, .7, 1])); f.mul(op & (v >= 30), np.interp(DW - ar, [0, 1.6, 3], [.6, .74, 1])); f.mul(ins & (v < 25.4) & (v > 22.6), np.interp(v, [22.6, 25.4], [1, .6]))
+    # faroles
+    for s in (-1, 1):
+        k = u_ - (uc + s * (DW + 3.1)); k = k if s < 0 else k; f.mix(v > 3.4, [255, 216, 150], .5 * np.exp(-((k / 3.6) ** 2 + ((v - 24.6) / 5.4) ** 2)) * ((m >= 0) | (v < 3.4)))
+        f.mix((np.abs(k) < .3) & (v > 19.4) & (v < 21.8), [34, 34, 32]); f.mix((np.abs(k) < 1.35 - .1 * (27 - v)) & (v >= 21.8) & (v < 27), np.array([250, 222, 160]) * (1.08 - .34 * np.minimum(1, np.hypot(k / 1.4, (v - 24.2) / 3)))[..., None])
+        cage = ((np.abs(np.abs(k) - (1.3 - .1 * (27 - v))) < .2) | (np.abs(k) < .11)) & (v >= 21.6) & (v < 27); f.mix(cage | ((np.abs(k) < 1.1) & (np.abs(v - 21.6) < .3)) | ((np.abs(k) < 1.9 - .9 * (v - 27)) & (v >= 27) & (v < 28.6)) | ((np.abs(k) < .22) & (v >= 28.4) & (v < 29.6)), [36, 36, 33])
+    # columnas
+    cyl = [-1, -.72, -.3, .2, .7, 1]
+    for cx in offs:
+        k = u_ - cx; R_ = 2.75 - .35 * np.clip((v - 14) / 32, 0, 1); n = np.clip(k / R_, -1, 1)
+        sh = (np.abs(k) < R_) & (v >= 6.4) & (v < 45.6); fl_ = (np.arcsin(n) / np.pi * 11) % 1
+        f.mix(sh, stone * (np.interp(n, cyl, [.74, 1.1, 1.12, .96, .68, .56]) * np.where((v > 7.2) & (v < 44.8), np.interp(fl_, [0, .12, .3, .75, .9, 1], [1.08, 1.0, .72, .92, 1.06, 1.08]), 1) * (.95 + .08 * vnoise(u_, v, 2, 9, 12)))[..., None])
+        for y0, y1, r1 in ((3.4, 4.5, 3.8), (4.5, 5.6, 3.5), (5.6, 6.4, 3.05), (45.0, 45.6, 2.8)):                         # basa y collarino
+            b = (np.abs(k) < r1) & (v >= y0) & (v < y1); f.mix(b, stone * (np.interp(k / r1, cyl, [.8, 1.1, 1.1, .98, .74, .62]) * np.interp((v - y0) / (y1 - y0), [0, .3, .8, 1], [.62, .92, 1.1, 1.14]))[..., None])
+        cp = (np.abs(k) < 3.7) & (v >= 45.6) & (v < 50); f.mix(cp, stone * np.interp(k, [-3.7, -2.6, 1, 3.7], [1.08, 1.1, .98, .72])[..., None]); f.mul(cp & (np.abs(k) < 1.7) & (v < 48) & (np.abs((k + 5) % 1.1 - .55) > .36), .6)
+        for s in (-1, 1):                                                                                                 # volutas
+            x, y = k - s * 2.35, v - 47.3; r = np.hypot(x, y); vo = r < 1.75; f.mix(vo, stone * np.interp(x - y * .6, [-2, 0, 2], [1.14, 1.0, .72])[..., None]); f.mul(vo & (((r * 1.75 - s * np.arctan2(y, x) / (2 * np.pi)) % 1) < .3), .5)
+        ab = (np.abs(k) < 3.9) & (v >= 49.1) & (v < 50); f.mix(ab, stone * np.interp(v, [49.1, 49.3, 49.9, 50], [.7, 1.0, 1.14, 1.14])[..., None])
+    # entablamento
+    en = v >= 50; f.mix(en, stone * (np.interp(v, [50, 50.9, 51, 51.8, 51.9, 52.3, 52.4, 55, 55.1, 56.6, 56.7, 57.2, 58.8, 59.5, 60], [.86, .92, .98, 1.02, 1.14, 1.16, .94, .9, .62, .56, .6, 1.06, 1.1, 1.2, 1.2]) * (.95 + .08 * vnoise(u_, v, 6, 3, 14)))[..., None])
+    f.mix((v >= 55.2) & (v < 56.5) & ((u_ % 1.7) < 1.0), stone * np.interp(u_ % 1.7, [0, .3, 1], [1.12, 1.02, .84])[..., None])
+    # escalinata
+    st = v < 3.4; sv = v % 1.134; f.mix(st, stone * (np.interp(sv, [0, .1, .72, .76, 1.134], [.5, .72, .8, 1.14, 1.08]) * (.9 + .14 * vnoise(u_, v, 3, 1, 15)))[..., None]); f.mul(st & (((u_ + np.floor(v / 1.134) * 6) % 13) < .2), .7)
+    a = (det if np.ndim(det) else np.full(u.shape + (1,), det)) * (v < 60)[..., None]
+    return c * (1 - a) + f.c * a
 
 
 # ============================================================ vehículos (dibujados a 4x y reducidos)
@@ -885,6 +877,18 @@ def rabbit_art(w, h):
     X = int(26 * uf)
     tx("FOLLOW", X, int(6 * uf), 4, (150, 196, 164)); tx("THE WHITE", X, int(12 * uf), 4, (240, 244, 234)); tx("RABBIT", X, int(18 * uf), 4, (240, 244, 234))
     return np.asarray(out, float)
+
+
+def carve(text, xc, v):
+    """Inscripción tallada en el friso: hueco en sombra con el borde de abajo iluminado."""
+    pts, w_ = sign_px(text); x0, y0 = int(xc * BS - w_), int((AVE_TOP - v) * BS) - 14
+    for off, k in ((1, 1.16), (0, .5)):
+        for a, b in pts:
+            near[y0 + b * 2 + off:y0 + b * 2 + 2 + off, x0 + a * 2 + off:x0 + a * 2 + 2 + off, :3] *= k
+
+
+carve("LIBERA MENTEM", blds[0][0] + blds[0][1] / 2, 52.5)
+carve("TEMET NOSCE", blds[5][0] + blds[5][1] / 2, 52.5)
 
 
 _rb = blds[7]                                            # el cartel del conejo, dentro del marco de billboard()
