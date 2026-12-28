@@ -1040,6 +1040,407 @@ _rb = blds[7]                                            # el cartel del conejo,
 _ra = rabbit_art(int(round((_rb[1] - 9) * S)), 26 * S)
 near[sl(AVE_TOP - G_FLOOR - 4.6 - 26, AVE_TOP - G_FLOOR - 4.6), int(round((_rb[0] + 4.5) * S)):int(round((_rb[0] + 4.5) * S)) + _ra.shape[1], :3] = _ra
 
+# ============================================================ locales a la calle
+# Cada local es un volumen: pilastras, zócalo, vidriera hundida con interior en perspectiva, entrada
+# retirada, toldo con caída y cartel. Se dibujan supersampleados y se pegan sobre la planta baja.
+SK = 4                                                   # supermuestreo sobre S
+SHOP_H = 32.0                                            # alto de la planta baja (unidades)
+
+
+class Shop:
+    """Lienzo de un local: x desde su borde izquierdo, v = altura sobre la vereda."""
+
+    def __init__(self, w, seed):
+        self.w, self.k, self.r = w, S * SK, random.Random(seed)
+        self.im = Image.new("RGBA", (int(round(w * S)) * SK, int(SHOP_H * S) * SK), (0, 0, 0, 255))
+        self.texts = []
+
+    def pt(self, x, v):
+        return (x * self.k, (SHOP_H - v) * self.k)
+
+    def draw(self, fn, clip=None):
+        """fn(d) sobre una capa con alfa; clip: (x0, v0, x1, v1)."""
+        lay = Image.new("RGBA", self.im.size, (0, 0, 0, 0)); fn(ImageDraw.Draw(lay))
+        if clip:
+            x0, v0, x1, v1 = clip
+            m = Image.new("L", self.im.size, 0)
+            ImageDraw.Draw(m).rectangle(self.pt(x0, v1) + self.pt(x1, v0), fill=255)
+            lay.putalpha(Image.fromarray(np.minimum(np.asarray(lay.getchannel("A")), np.asarray(m))))
+        self.im.alpha_composite(lay)
+
+    def box(self, x0, v0, x1, v1, c):
+        self.draw(lambda d: d.rectangle(self.pt(x0, v1) + self.pt(x1, v0), fill=c))
+
+    def poly(self, pts, c, clip=None):
+        self.draw(lambda d: d.polygon([self.pt(*p) for p in pts], fill=c), clip)
+
+    def line(self, pts, c, w=.3):
+        self.draw(lambda d: d.line([self.pt(*p) for p in pts], fill=c, width=max(1, int(w * self.k))))
+
+    def oval(self, x, v, rx, rv, c):
+        self.draw(lambda d: d.ellipse(self.pt(x - rx, v + rv) + self.pt(x + rx, v - rv), fill=c))
+
+    def grad(self, x0, v0, x1, v1, c0, c1, horiz=False):
+        """Degradé de c0 (arriba o izquierda) a c1; con alfa opcional."""
+        (a, b), (c, e) = self.pt(x0, v1), self.pt(x1, v0)
+        a, b, c, e = (int(round(q)) for q in (a, b, c, e))
+        n = max(1, (c - a) if horiz else (e - b))
+        c0, c1 = (tuple(q) + (255,) * (4 - len(q)) for q in (c0, c1))
+        t = np.linspace(0, 1, n)[:, None]
+        g = (np.array(c0) * (1 - t) + np.array(c1) * t)
+        g = np.broadcast_to(g[None] if horiz else g[:, None], (max(1, e - b), max(1, c - a), 4)).astype(np.uint8)
+        self.im.alpha_composite(Image.fromarray(g.copy(), "RGBA"), (max(0, a), max(0, b)))
+
+    def glow(self, x, v, r, c, a=120):
+        """Halo de luz radial."""
+        n = int(r * self.k)
+        yy_, xx_ = np.mgrid[-n:n, -n:n] / max(1, n)
+        al = np.clip(1 - np.hypot(xx_, yy_), 0, 1) ** 1.8 * a
+        g = np.dstack([np.full(al.shape, q) for q in c] + [al]).astype(np.uint8)
+        px_, py_ = self.pt(x, v)
+        lay = Image.new("RGBA", self.im.size, (0, 0, 0, 0)); lay.paste(Image.fromarray(g, "RGBA"), (int(px_) - n, int(py_) - n))
+        self.im.alpha_composite(lay)
+
+    def text(self, s, xc, v, c, scale=3, shadow=None):
+        """Texto nítido, en píxeles finales. v: borde inferior."""
+        self.texts.append((s, xc, v, c, scale, shadow))
+
+    def person(self, x, v, h, c):
+        self.oval(x, v + h * .9, h * .085, h * .1, c)
+        self.poly([(x - h * .05, v + h * .82), (x - h * .17, v + h * .74), (x - h * .15, v), (x + h * .15, v), (x + h * .17, v + h * .74), (x + h * .05, v + h * .82)], c)
+
+    def render(self):
+        out = self.im.resize((self.im.width // SK, self.im.height // SK), Image.BOX).convert("RGB"); d = ImageDraw.Draw(out)
+        for s, xc, v, c, k, sh in self.texts:             # k = 1: letra chica de 3x5; k = 2: cartel de 5x7
+            pts, tw_, th_ = (list(mini_px(s, 0, 0)), len(s) * 4 - 1, 5) if k == 1 else (*sign_px(s), 7)
+            x0 = int(round(xc * S - tw_ * k / 2)); y0 = int(round((SHOP_H - v) * S)) - th_ * k
+            for off, col in ((1, sh), (0, c)):
+                if col:
+                    for x, y in pts:
+                        d.rectangle([x0 + x * k + off, y0 + y * k + off, x0 + x * k + k - 1 + off, y0 + y * k + k - 1 + off], fill=col)
+        return np.asarray(out, float)
+
+
+def sh_(c, k):
+    return tuple(int(min(255, max(0, v * k))) for v in c[:3])
+
+
+def room(s, x0, x1, wall, floor, v0=3.2, v1=20.0, light=(255, 226, 170), lamps=3):
+    """Interior en perspectiva detrás del vidrio. Devuelve los límites de la pared del fondo."""
+    dx = min(5.5, (x1 - x0) * .16)
+    a, b, f, t = x0 + dx, x1 - dx, v0 + 3.6, v1 - 2.6
+    s.box(x0, v0, x1, v1, sh_(wall, .5))
+    s.poly([(x0, v1), (x1, v1), (b, t), (a, t)], sh_(wall, .42))                    # cielorraso
+    s.poly([(x0, v0), (x1, v0), (b, f), (a, f)], sh_(floor, .8))                   # piso
+    for q in np.linspace(0, 1, 7):
+        s.line([(x0 + (x1 - x0) * q, v0), (a + (b - a) * q, f)], sh_(floor, .58), .14)
+    s.poly([(x0, v0), (a, f), (a, t), (x0, v1)], sh_(wall, .62)); s.poly([(x1, v0), (b, f), (b, t), (x1, v1)], sh_(wall, .48))
+    s.grad(a, f, b, t, sh_(wall, 1.08), sh_(wall, .74))
+    for i in range(lamps):
+        x = a + (b - a) * (i + .5) / lamps
+        s.glow(x, t - 1.4, 6.5, light, 150)
+        s.line([(x, v1), (x, t - .6)], (30, 28, 26), .16)
+        s.poly([(x - .9, t - 1.5), (x + .9, t - 1.5), (x + .4, t - .6), (x - .4, t - .6)], (48, 44, 40)); s.oval(x, t - 1.6, .7, .3, light)
+    return a, b, f, t
+
+
+def glass(s, x0, x1, v0=3.2, v1=20.0, frame=(40, 46, 44), mull=()):
+    """Vidrio: reflejos de la calle en diagonal, sombra del dintel y marco con canto iluminado."""
+    clip = (x0, v0, x1, v1)
+    for q, w_, a_ in ((.12, 3.2, 26), (.2, .9, 40), (.62, 4.6, 20), (.76, 1.0, 34)):
+        x = x0 + (x1 - x0) * q
+        s.poly([(x, v0), (x + w_, v0), (x + w_ + 8, v1), (x + 8, v1)], (214, 232, 228, a_), clip)
+    s.grad(x0, v0, x1, v0 + 5, (150, 170, 164, 0), (150, 170, 164, 52))            # la vereda reflejada abajo
+    s.grad(x0, v1 - 4.2, x1, v1, (8, 12, 14, 190), (8, 12, 14, 0))                 # sombra que arroja el frente
+    s.grad(x0, v0, x0 + 1.6, v1, (8, 12, 14, 130), (8, 12, 14, 0), horiz=True)
+    for x in (x0, x1) + tuple(mull):
+        s.box(x - .38, v0, x + .38, v1, frame); s.box(x - .38, v0, x - .16, v1, sh_(frame, 1.9))
+    s.box(x0 - .38, v0 - .5, x1 + .38, v0 + .2, sh_(frame, 1.5)); s.box(x0 - .38, v1 - .3, x1 + .38, v1 + .4, frame)
+
+
+def door(s, x0, x1, frame, inside, v1=19.0, sign=None):
+    """Entrada retirada: jambas en ángulo, umbral y hoja vidriada con manija."""
+    s.box(x0, 0, x1, 20.4, (14, 17, 18))
+    s.poly([(x0, 0), (x0 + 1.7, 1.3), (x0 + 1.7, v1), (x0, 20.4)], sh_(frame, 1.25)); s.poly([(x1, 0), (x1 - 1.7, 1.3), (x1 - 1.7, v1), (x1, 20.4)], sh_(frame, .6))
+    s.poly([(x0, 0), (x1, 0), (x1 - 1.7, 1.3), (x0 + 1.7, 1.3)], (104, 106, 100))
+    a, b = x0 + 1.7, x1 - 1.7
+    s.box(a, 1.3, b, v1, frame); s.grad(a + .8, 4.4, b - .8, v1 - .9, sh_(inside, .9), sh_(inside, .5))
+    s.poly([(a + 1.2, 4.4), (a + 2.2, 4.4), (b - .9, v1 - .9), (b - 1.9, v1 - .9)], (220, 232, 226, 46))
+    s.box(a + .8, 1.9, b - .8, 3.8, sh_(frame, 1.35)); s.box(b - 1.3, 8.6, b - .9, 11.4, (206, 178, 104))
+    s.grad(x0, 15, x1, 20.4, (6, 9, 10, 170), (6, 9, 10, 0))
+    if sign:
+        s.box((a + b) / 2 - 2.2, 11.6, (a + b) / 2 + 2.2, 13.8, (226, 222, 206)); s.text(sign, (a + b) / 2, 11.9, (134, 38, 36), 1)
+
+
+def front(s, frame, sign_bg, trim):
+    """Pilastras, zócalo, dintel, faja del cartel y cornisa volada."""
+    w = s.w
+    s.box(0, 23.6, w, 31, sign_bg); s.grad(0, 23.6, w, 31, (255, 255, 255, 22), (0, 0, 0, 60))
+    s.box(.8, 24.2, w - .8, 24.5, sh_(trim, .9)); s.box(.8, 30.2, w - .8, 30.5, sh_(trim, 1.1))
+    s.box(0, 31, w, 32, sh_(trim, 1.2)); s.box(0, 30.7, w, 31, (18, 20, 20))
+    s.box(0, 20.4, w, 23.6, sh_(frame, .8))
+    s.grad(0, 21.6, w, 23.6, (0, 0, 0, 150), (0, 0, 0, 0))
+    for x in (0, w - 2.4):
+        s.box(x, 0, x + 2.4, 23.8, frame); s.box(x, 0, x + .45, 23.8, sh_(frame, 1.7)); s.box(x + 1.9, 0, x + 2.4, 23.8, sh_(frame, .5))
+        s.box(x + .9, 4, x + 1.5, 20, sh_(frame, .72))
+        s.box(x - .2, 0, x + 2.6, 2.6, sh_(frame, 1.2)); s.box(x - .2, 22.6, x + 2.6, 23.8, sh_(trim, 1.05))
+
+
+def riser(s, x0, x1, c):
+    """Zócalo de paneles bajo la vidriera."""
+    s.box(x0, 0, x1, 3, c); s.box(x0, 2.6, x1, 3, sh_(c, 1.5)); s.box(x0, 0, x1, .5, sh_(c, .5))
+    n = max(1, int((x1 - x0) / 6))
+    for i in range(n):
+        a = x0 + (x1 - x0) * i / n + .7; b = x0 + (x1 - x0) * (i + 1) / n - .7
+        s.box(a, .8, b, 2.2, sh_(c, .7)); s.box(a, .8, b, 1.0, sh_(c, 1.35))
+
+
+def awning(s, x0, x1, c1, c2, v_top=23.4, v_low=18.6):
+    """Toldo de lona: caída inclinada con franjas, faldón ondulado y sombra sobre la vidriera."""
+    s.grad(x0, v_low - 4.6, x1, v_low - .6, (4, 7, 8, 185), (4, 7, 8, 0))
+    n = max(4, int((x1 - x0) / 3.2)); dx = (x1 - x0) / n
+    inset = 1.3
+    for i in range(n):
+        c = c1 if i % 2 else c2
+        f = lambda q: x0 + inset + (x1 - x0 - 2 * inset) * q / n
+        for k_ in range(6):                                                      # la lona se oscurece hacia afuera
+            q0, q1 = k_ / 6, (k_ + 1) / 6
+            L_ = lambda q, j: f(j) * (1 - q) + (x0 + dx * j) * q
+            va, vb = v_top - (v_top - v_low) * q0, v_top - (v_top - v_low) * q1
+            s.poly([(L_(q0, i), va), (L_(q0, i + 1), va), (L_(q1, i + 1), vb), (L_(q1, i), vb)], sh_(c, 1.2 - .38 * q0))
+        a = x0 + dx * i
+        s.box(a, v_low - .9, a + dx, v_low, sh_(c, .72)); s.oval(a + dx / 2, v_low - .9, dx / 2, .75, sh_(c, .72))
+    s.line([(x0, v_low), (x1, v_low)], sh_(c2, 1.35), .22)
+
+
+def shop_noodles(w):
+    """El bar de fideos: barra, cocinero, vapor y farolitos."""
+    s = Shop(w, 1); fr = (52, 34, 30)
+    s.box(0, 0, w, 32, fr)
+    d0 = w - 14
+    a, b, f, t = room(s, 2.4, d0, (206, 142, 84), (120, 78, 52), lamps=0, light=(255, 206, 130))
+    for i, x in enumerate(np.linspace(6, d0 - 4, 5)):                               # farolitos rojos
+        s.glow(x, 16.6, 5, (255, 150, 84), 150); s.oval(x, 16.4, 1.35, 1.55, (206, 58, 40)); s.oval(x - .3, 16.6, .6, 1.2, (246, 134, 84))
+        s.box(x - .6, 17.8, x + .6, 18.2, (40, 26, 20)); s.box(x - .6, 14.7, x + .6, 15.1, (40, 26, 20))
+    for i in range(7):                                                              # menú en tablillas
+        x = a + 2 + i * (b - a - 4) / 6.5
+        s.box(x, 11.4, x + 2.2, 14, (236, 214, 164))
+        for q in (12, 12.7, 13.4):
+            s.line([(x + .4, q), (x + 1.7, q)], (110, 60, 44), .2)
+    s.person((a + b) / 2, 5.6, 9.4, (236, 228, 212)); s.oval((a + b) / 2, 14.1, .85, .95, (190, 138, 104)); s.box((a + b) / 2 - 1.0, 14.6, (a + b) / 2 + 1.0, 15.7, (244, 240, 230))
+    s.box(3, 6.4, d0 - .6, 7.6, (150, 92, 54)); s.box(3, 7.3, d0 - .6, 7.6, (226, 160, 100)); s.box(3, 3.2, d0 - .6, 6.4, (84, 48, 34))   # barra
+    for x in np.linspace(7, d0 - 5, 4):
+        s.poly([(x - 1.4, 8.7), (x + 1.4, 8.7), (x + .8, 7.6), (x - .8, 7.6)], (226, 226, 214)); s.box(x - 1.4, 8.4, x + 1.4, 8.7, (176, 60, 48))
+        for q in (-.5, .3):                                                         # vapor
+            s.draw(lambda d, x=x, q=q: d.line([s.pt(x + q + .35 * np.sin(z * 1.6 + x), 9 + z) for z in np.linspace(0, 3.4, 12)], fill=(255, 240, 220, 90), width=int(.35 * s.k)))
+    for x in np.linspace(8.5, d0 - 7, 3):                                           # clientes de espaldas en banquetas
+        s.person(x, 4.6, 8.2, (34, 32, 36)); s.box(x - 1.3, 4.3, x + 1.3, 4.9, (120, 40, 34)); s.box(x - .2, 3.2, x + .2, 4.3, (150, 150, 146))
+    glass(s, 2.4, d0, frame=fr, mull=(2.4 + (d0 - 2.4) / 2,)); riser(s, 2.4, d0, (92, 40, 34))
+    door(s, d0, w - 2.4, fr, (236, 170, 100), sign="OPEN")
+    front(s, fr, (112, 26, 28), (196, 148, 84)); awning(s, 1.6, d0 + .6, (134, 38, 36), (214, 198, 168))
+    s.text("NOODLES", w / 2, 24.9, (250, 222, 160), 2, (52, 10, 12))
+    return s, (255, 176, 104)
+
+
+def shop_hotel(w):
+    """El viejo hotel Heart O' The City, con la 303 en la puerta."""
+    s = Shop(w, 2); st = (176, 172, 160)
+    s.box(0, 0, w, 32, st)
+    for v in np.arange(3, 24, 3.4):
+        s.box(0, v, w, v + .35, sh_(st, .72)); s.box(0, v + .35, w, v + .6, sh_(st, 1.16))
+    a, b = 7, 26
+    s.box(a - 2, 0, b + 2, 23.6, sh_(st, 1.12)); s.box(a - 2, 0, a - 1.5, 23.6, sh_(st, 1.35)); s.box(b + 1.4, 0, b + 2, 23.6, sh_(st, .6))
+    room(s, a, b, (196, 164, 108), (96, 60, 50), v0=0, v1=22, lamps=1)
+    s.box(12, 5, 21, 7.4, (104, 62, 40)); s.box(12, 7.1, 21, 7.5, (190, 130, 80)); s.person(16.5, 7, 7, (46, 42, 44))     # conserje
+    for i in range(12):
+        s.box(12.4 + (i % 6) * 1.45, 14.4 + (i // 6) * 1.5, 13.4 + (i % 6) * 1.45, 15.4 + (i // 6) * 1.5, (92, 58, 40))    # casilleros
+    s.poly([(a, 0), (b, 0), (22, 3.6), (11, 3.6)], (128, 36, 38))
+    for x0, x1 in ((a, 11.4), (21.6, b)):                                           # hojas de bronce
+        s.box(x0, .6, x1, 18, (92, 66, 40)); s.grad(x0 + .8, 4, x1 - .8, 16.8, (206, 178, 122), (112, 84, 56)); s.box(x0 + .8, 1.4, x1 - .8, 3.2, (128, 94, 56))
+    s.text("303", 16.5, 19.2, (240, 206, 120), 1)
+    s.grad(a, 14, b, 22, (6, 8, 10, 170), (6, 8, 10, 0))
+    # marquesina volada con lamparitas
+    s.grad(2, 17.4, w - 2, 21.4, (4, 6, 8, 170), (4, 6, 8, 0))
+    s.poly([(4, 25), (w - 4, 25), (w - 1.4, 21.4), (1.4, 21.4)], (40, 44, 46)); s.box(1.4, 21.2, w - 1.4, 24.6, (36, 62, 54)); s.box(1.4, 24.2, w - 1.4, 24.6, (120, 146, 130))
+    for x in np.arange(2.6, w - 2, 1.9):
+        s.glow(x, 21, 1.6, (255, 220, 150), 150); s.oval(x, 21, .34, .34, (255, 238, 196))
+    s.box(0, 25, w, 32, sh_(st, .9)); s.box(5, 25.6, w - 5, 31.2, (28, 32, 34))
+    s.text("HOTEL", w / 2, 26, (236, 96, 84), 2, (70, 18, 20))
+    return s, (255, 206, 140)
+
+
+def shop_books(w):
+    """Librería Simulacra: mesas de novedades, estanterías hasta el techo y un lector."""
+    s = Shop(w, 3); fr = (34, 58, 50)
+    s.box(0, 0, w, 32, fr)
+    dx = w / 2 - 5
+    cols = [(150, 52, 44), (58, 92, 112), (196, 160, 92), (72, 108, 80), (206, 198, 176), (104, 66, 88), (46, 52, 60)]
+    for x0, x1, k_ in ((2.4, dx, 0), (dx + 10, w - 2.4, 1)):
+        a, b, f, t = room(s, x0, x1, (190, 154, 104), (112, 80, 56), lamps=2)
+        for row in range(4):                                                        # estantes
+            v = f + .4 + row * 2.6
+            s.box(a, v - .3, b, v, (84, 54, 36)); x = a + .3
+            while x < b - .8:
+                bw = s.r.uniform(.4, .95); s.box(x, v, x + bw, v + s.r.uniform(1.4, 2.1), sh_(s.r.choice(cols), s.r.uniform(.7, 1.05))); x += bw + .08
+        if k_:
+            s.person(b - 4, 4.6, 9.4, (40, 40, 46)); s.poly([(b - 7, 9.2), (b - 5.4, 9.8), (b - 5.4, 11.4), (b - 7, 10.8)], (232, 226, 206))
+        for i in range(int((x1 - x0) / 3.6)):                                       # tapas de frente en la vidriera
+            x = x0 + 1.4 + i * 3.5; c = cols[(i * 3 + k_) % 7]
+            s.poly([(x, 3.6), (x + 2.6, 3.6), (x + 2.4, 7.4), (x + .2, 7.4)], c); s.box(x + .5, 5.7, x + 2.1, 6.5, sh_(c, 1.7)); s.line([(x + .1, 3.7), (x + .3, 7.3)], sh_(c, 1.5), .16)
+        glass(s, x0, x1, frame=fr, mull=((x0 + x1) / 2,)); riser(s, x0, x1, (42, 72, 62))
+    door(s, dx, dx + 10, fr, (220, 184, 124), sign="OPEN")
+    front(s, fr, (26, 44, 40), (180, 150, 92))
+    s.text("SIMULACRA BOOKS", w / 2 + 1, 24.9, (232, 208, 146), 2, (8, 16, 14))
+    return s, (255, 214, 150)
+
+
+def shop_tv(w):
+    """Reparación de televisores: una pared de tubos con código verde y estática."""
+    s = Shop(w, 4); fr = (48, 52, 58)
+    s.box(0, 0, w, 32, fr)
+    x0, x1 = 13.4, w - 2.4
+    room(s, x0, x1, (74, 84, 88), (60, 62, 62), lamps=0)
+    s.tvs = []
+    for r_, (v, hh_, n) in enumerate(((3.6, 5.4, 5), (9.4, 4.8, 6), (14.6, 4.3, 7))):
+        dx = (x1 - x0 - 1.2) / n
+        for i in range(n):
+            a = x0 + .8 + i * dx; b = a + dx - .5
+            s.box(a, v, b, v + hh_, (62, 52, 44) if (i + r_) % 3 else (40, 42, 46)); s.box(a, v + hh_ - .35, b, v + hh_, (112, 98, 84) if (i + r_) % 3 else (88, 92, 98))
+            sx1 = b - 1.5
+            green = (i * 2 + r_) % 5 != 1
+            s.box(a + .45, v + .7, sx1, v + hh_ - .7, (8, 26, 18) if green else (110, 126, 132))
+            if green:
+                for q in np.arange(a + .8, sx1 - .3, .75):
+                    top = s.r.uniform(1.4, hh_ - 1.2)
+                    for z in np.arange(.9, top, .62):
+                        s.box(q, v + z, q + .4, v + z + .36, (60, 214, 116) if z > top - .7 else (24, 122, 66))
+            else:
+                for _ in range(46):
+                    q, z = s.r.uniform(a + .5, sx1 - .3), s.r.uniform(.8, hh_ - 1.1); g_ = s.r.randint(60, 230)
+                    s.box(q, v + z, q + .3, v + z + .25, (g_, g_, g_))
+            s.poly([(a + .7, v + hh_ - .9), (a + 1.9, v + hh_ - .9), (a + 1.0, v + hh_ * .5), (a + .7, v + hh_ * .5)], (230, 244, 240, 46))
+            s.oval(b - .75, v + hh_ - 1.3, .32, .32, (190, 186, 170)); s.oval(b - .75, v + hh_ - 2.3, .32, .32, (150, 146, 134))
+            s.tvs.append((a + .45, v + .7, sx1 - a - .45, hh_ - 1.4))
+        s.box(x0, v - .35, x1, v, (92, 96, 98))
+    s.glow((x0 + x1) / 2, 10, 17, (70, 220, 130), 44)
+    glass(s, x0, x1, frame=fr); riser(s, x0, x1, (66, 72, 78))
+    door(s, 2.4, 13, fr, (96, 150, 124), sign="OPEN")
+    front(s, fr, (30, 34, 40), (150, 158, 160))
+    s.text("TV REPAIR", w / 2, 24.9, (176, 232, 196), 2, (6, 20, 16))
+    return s, (110, 226, 150)
+
+
+def shop_bakery(w):
+    """La panadería del Oráculo: galletitas, tortas y luz de horno."""
+    s = Shop(w, 5); fr = (76, 58, 42)
+    s.box(0, 0, w, 32, fr)
+    d0 = w * .62
+    for x0, x1, k_ in ((2.4, d0, 0), (d0 + 10.5, w - 2.4, 1)):
+        a, b, f, t = room(s, x0, x1, (228, 186, 122), (136, 98, 66), lamps=3 if not k_ else 1)
+        if not k_:
+            s.box(a + 2, 9, a + 12, 15.4, (110, 62, 44)); s.glow(a + 7, 12, 6, (255, 150, 70), 170); s.box(a + 3, 10.2, a + 11, 13.6, (250, 156, 72))      # horno
+            for q in range(5):
+                s.oval(a + 4 + q * 1.5, 10.9, .6, .4, (150, 84, 40))
+            s.person(b - 6, 5.4, 9.6, (84, 58, 62)); s.oval(b - 6, 14.2, .9, 1.0, (112, 72, 52)); s.poly([(b - 7.4, 6), (b - 4.6, 6), (b - 5, 11.6), (b - 7, 11.6)], (232, 222, 200))   # la dueña
+            s.box(a + 14, 11, b - 9, 11.3, (120, 78, 50)); s.box(a + 14, 13.6, b - 9, 13.9, (120, 78, 50))
+            for q in np.arange(a + 14.6, b - 9.6, 1.6):
+                s.oval(q + .5, 11.8, .7, .55, (196, 128, 66)); s.oval(q + .5, 14.4, .7, .5, (176, 108, 54))
+        n = int((x1 - x0) / 5)
+        s.box(x0, 5.9, x1, 6.2, (226, 230, 222)); s.box(x0, 3.2, x1, 3.6, (226, 230, 222))
+        for i in range(n):                                                          # exhibidor de dos pisos
+            x = x0 + (x1 - x0) * (i + .5) / n
+            if i % 3 == 0:                                                          # torta en pie de vidrio
+                s.box(x - 1.7, 7, x + 1.7, 9, (242, 226, 206)); s.box(x - 1.7, 8.5, x + 1.7, 9, (176, 62, 58)); s.box(x - 2, 6.7, x + 2, 7, (214, 224, 220)); s.box(x - .2, 6.2, x + .2, 6.7, (214, 224, 220)); s.oval(x, 9.3, .4, .4, (196, 44, 48))
+            elif i % 3 == 1:                                                        # frasco de galletitas
+                s.box(x - 1.4, 6.2, x + 1.4, 9.2, (204, 220, 214, 120)); s.box(x - 1.1, 9.2, x + 1.1, 9.8, (150, 60, 50))
+                for q in range(9):
+                    s.oval(x - .9 + (q % 3) * .9, 6.8 + (q // 3) * .8, .5, .38, (178, 112, 58))
+            else:                                                                   # panes
+                for q in (-1.2, 0, 1.2):
+                    s.oval(x + q, 7, .9, .75, (202, 138, 72)); s.line([(x + q - .4, 7.3), (x + q + .4, 7.1)], (240, 194, 128), .18)
+            for q in (-1.6, -.5, .6, 1.7):
+                s.oval(x + q, 4.2, .52, .5, s.r.choice([(186, 118, 62), (214, 160, 98), (120, 70, 44)])); s.oval(x + q - .1, 4.35, .16, .14, (74, 42, 28))
+        glass(s, x0, x1, frame=fr, mull=((x0 + x1) / 2,) if not k_ else ()); riser(s, x0, x1, (102, 76, 52))
+    door(s, d0, d0 + 10.5, fr, (244, 200, 134), sign="OPEN")
+    front(s, fr, (58, 44, 34), (206, 170, 110)); awning(s, 1.6, d0 + .4, (72, 96, 78), (220, 212, 188)); awning(s, d0 + 10, w - 1.6, (72, 96, 78), (220, 212, 188))
+    s.text("ORACLE BAKERY", w / 2, 24.9, (246, 222, 170), 2, (24, 16, 12))
+    return s, (255, 204, 134)
+
+
+def shop_exit(w):
+    """Local cerrado con persiana grafiteada y, al lado, la cabina: la salida."""
+    s = Shop(w, 6); br = (112, 82, 70)
+    s.box(0, 0, w, 32, br)
+    for j, v in enumerate(np.arange(0, 32, 1.3)):
+        for i in range(-1, int(w / 3) + 1):
+            x = i * 3 + (j % 2) * 1.5; s.box(x + .12, v + .12, x + 2.88, v + 1.18, sh_(br, s.r.uniform(.8, 1.16)))
+    x0, x1 = 17, w - 3
+    s.box(x0 - 1.4, 0, x1 + 1.4, 24, (56, 60, 60)); s.box(x0 - 1.4, 0, x0 - .9, 24, (116, 122, 120))
+    s.box(x0, 0, x1, 20, (110, 118, 116))
+    for v in np.arange(0, 20, .95):                                                 # persiana de chapa
+        s.box(x0, v, x1, v + .3, (70, 76, 76)); s.box(x0, v + .62, x1, v + .86, (150, 158, 154))
+    s.box(x0, 20, x1, 22.6, (74, 80, 80)); s.box(x0, 22.1, x1, 22.6, (128, 136, 132)); s.box(x0, 0, x1, .9, (48, 52, 52))
+    s.grad(x0, 15.4, x1, 20, (4, 6, 8, 170), (4, 6, 8, 0)); s.grad(x0, 0, x0 + 2.4, 20, (4, 6, 8, 130), (4, 6, 8, 0), horiz=True)
+    s.text("WAKE UP", (x0 + x1) / 2, 11, (150, 226, 170), 2, (22, 46, 34)); s.text("NEO", 25.4, 4.6, (150, 226, 170), 2, (22, 46, 34))
+    for x, v, L_ in ((x0 + 4, 10.4, 2.4), (x0 + 15, 10.6, 3.4), (x1 - 6, 4.2, 2.2)):
+        s.line([(x, v), (x, v - L_)], (120, 190, 142), .22)                         # chorreados
+    s.box(x0 - 1.4, 24, x1 + 1.4, 31, (62, 62, 58)); s.grad(x0 - 1.4, 24, x1 + 1.4, 31, (255, 255, 255, 20), (0, 0, 0, 70))
+    s.text("FOR LEASE", (x0 + x1) / 2, 25.2, (150, 146, 132), 2)
+    # cabina telefónica
+    s.glow(8.4, 12, 13, (120, 230, 160), 120)
+    s.poly([(2.6, 0), (15.6, 0), (15.6, .7), (2.6, .7)], (30, 34, 34))
+    s.box(3, .5, 14, 22.4, (32, 40, 40)); s.grad(4, 1.4, 13, 19, (196, 240, 204), (74, 124, 98))
+    s.box(3, 19, 14, 22.4, (28, 52, 46)); s.box(3, 22, 14, 22.6, (130, 156, 144)); s.text("PHONE", 8.6, 19.9, (214, 246, 222), 1)
+    s.box(7.4, 7.4, 11.6, 14.6, (26, 30, 32)); s.box(7.4, 7.4, 7.8, 14.6, (90, 100, 100)); s.box(9.6, 11.6, 11.1, 13.8, (150, 160, 156)); s.box(9.6, 8.2, 11.1, 9.2, (90, 96, 96))
+    s.box(8, 8.8, 8.8, 13.9, (10, 12, 14)); s.oval(8.4, 13.8, .7, .5, (10, 12, 14)); s.oval(8.4, 9, .7, .5, (10, 12, 14))
+    s.line([(8.4, 8.6), (7.6, 6.2), (9.4, 5.4), (10.4, 7.4)], (120, 128, 126), .26)
+    for x in (3, 13.4):
+        s.box(x, .5, x + .6, 19, (40, 50, 50)); s.box(x, .5, x + .2, 19, (150, 172, 162))
+    s.box(3, 6, 14, 6.4, (46, 58, 56)); s.poly([(4.2, 1.6), (6, 1.6), (9.6, 18.8), (7.8, 18.8)], (236, 252, 242, 50))
+    return s, (130, 230, 160)
+
+
+def shop_tailor(w):
+    """Sastrería: maniquíes con tapados negros largos y anteojos."""
+    s = Shop(w, 7); fr = (36, 34, 36)
+    s.box(0, 0, w, 32, fr)
+    d0 = w * .4
+    for x0, x1, n in ((2.4, d0, 2), (d0 + 10, w - 2.4, 3)):
+        a, b, f, t = room(s, x0, x1, (168, 158, 140), (104, 92, 80), lamps=n)
+        s.poly([(a, f + 9), (a + (b - a) * .3, f + 9), (a + (b - a) * .22, f), (a, f)], (112, 42, 48, 200))     # cortinado
+        for i in range(n):
+            x = x0 + (x1 - x0) * (i + .5) / n; c = [(22, 23, 27), (30, 34, 32), (54, 24, 30)][(i + n) % 3]
+            s.oval(x, 3.7, 2.4, .5, (70, 62, 54)); s.box(x - .2, 3.6, x + .2, 5.4, (150, 146, 136))
+            s.poly([(x - 1.1, 14.4), (x - 2.1, 13.5), (x - 1.7, 10), (x - 2.9, 4.4), (x + 2.9, 4.4), (x + 1.7, 10), (x + 2.1, 13.5), (x + 1.1, 14.4)], c)
+            for q in (-1.5, -.5, .8, 1.8):
+                s.line([(x + q * .5, 9.6), (x + q, 4.7)], sh_(c, 2.3), .2)
+            s.poly([(x - .7, 14.4), (x + .7, 14.4), (x, 11)], (206, 206, 196)); s.line([(x - .8, 14.4), (x, 10.8), (x, 5)], sh_(c, 2.8), .22); s.line([(x + .8, 14.4), (x, 10.8)], sh_(c, 2), .2)
+            s.oval(x, 15.9, .85, 1.1, (206, 196, 178)); s.box(x - .85, 15.8, x + .85, 16.3, (14, 14, 16)); s.box(x - .3, 14.3, x + .3, 15, (190, 180, 162))
+        glass(s, x0, x1, frame=fr); riser(s, x0, x1, (52, 48, 50))
+    door(s, d0, d0 + 10, fr, (206, 184, 144), sign="OPEN")
+    front(s, fr, (24, 24, 28), (170, 150, 108))
+    s.text("TAILOR", 16.4, 24.9, (226, 206, 158), 2, (6, 6, 8)); s.text("SUITS", w - 11.6, 24.9, (226, 206, 158), 2, (6, 6, 8))
+    return s, (255, 224, 176)
+
+
+SHOPS = {1: shop_noodles, 2: shop_hotel, 4: shop_books, 6: shop_tv, 7: shop_bakery, 8: shop_exit, 9: shop_tailor}
+shop_lights = []                                         # (x0, x1, color): luz que cada local tira a la vereda
+tv_spots = []                                            # pantallas (x, y, ancho, alto) en el tile, para animarlas
+for i_, make in SHOPS.items():
+    bx_, bw_ = blds[i_][0], blds[i_][1]
+    off_ = 0
+    if i_ == 2:                                          # lo que no tapa la bocacalle
+        bw_ = 33
+    elif i_ == 4:
+        bx_, bw_ = 260, blds[4][0] + blds[4][1] - 260
+    elif i_ == 9:
+        bw_ = TW - bx_
+    sp, lc = make(bw_)
+    art = sp.render()
+    near[sl(AVE_TOP - SHOP_H, AVE_TOP), sl(bx_, bx_ + bw_), :3] = art
+    shop_lights.append((bx_ + 1.5, bx_ + bw_ - 1.5, lc))
+    tv_spots += [(bx_ + a, AVE_TOP - v - h, w_, h) for a, v, w_, h in getattr(sp, "tvs", [])]
+
 # avenida entre la vereda de enfrente y la nuestra, con bocacalle en la esquina
 GX, GW, VY = 168, 92, 60                                              # hueco de la bocacalle
 GC = GX + GW / 2
@@ -1065,6 +1466,13 @@ for k_, (yl, on) in enumerate(((33, (255, 60, 60)), (36, (60, 50, 30)), (39, (30
 cva = np.asarray(cv, dtype=float)
 m = cva[..., 3] > 0
 near[m, :3] = cva[m, :3]; near[m, 3] = 255
+_vx = centers(0, TW)[None, :]                                          # luz de las vidrieras sobre la vereda de enfrente
+for x0_, x1_, lc_ in shop_lights:
+    vy_ = centers(AVE_TOP, AVE_TOP + 4)[:, None]
+    a_ = np.clip(np.minimum(_vx - x0_, x1_ - _vx) / 5, 0, 1) * np.clip(1 - (vy_ - AVE_TOP) / 5.5, 0, 1) * .5
+    reg_ = near[sl(AVE_TOP, AVE_TOP + 4), :, :3]
+    reg_ *= .82 + .18 * (1 - (a_ > 0))[..., None]
+    reg_ += a_[..., None] * (np.array(lc_, float) - reg_)
 
 
 F, Z0 = 100.0, 100.0                                  # perspectiva de la calle transversal
@@ -1554,7 +1962,7 @@ def bake(im, x0, base_y):
 
 
 FAR_TREE_H = 66                                              # ~5 m a la distancia de la vereda de enfrente
-for i_, tx_ in enumerate((296, 430, 560)):                # lejos de la pantalla LED y de la esquina
+for i_, tx_ in enumerate((330, 402, 581)):                # entre local y local, para no tapar los carteles
     t_im = street_tree(FAR_TREE_H, 50 + i_)
     bake(t_im, tx_ - lw(t_im) / 2, AVE_TOP + 2)
 for bi_ in (0, 5):                                           # macetones a los lados de las entradas monumentales
