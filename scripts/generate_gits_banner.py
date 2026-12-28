@@ -476,19 +476,36 @@ body.append(f'<g transform="scale({1 / CR:.5f})">{image(rgba(posterize(hd_(sky +
 body.append(city_far())
 
 # ============================================================ 3. llamaradas (animadas)
-css.append("@keyframes flare{0%,100%{transform:scaleY(.2);opacity:.2}8%{transform:scaleY(1);opacity:1}"
-           "18%{transform:scaleY(.7);opacity:.9}30%{transform:scaleY(.1);opacity:0}}"
-           "@keyframes fglow{0%,100%{opacity:.05}8%{opacity:.45}25%{opacity:.1}}")
-defs.append('<radialGradient id="fg"><stop offset="0" stop-color="#d9a066" stop-opacity=".9"/>'
+css.append("@keyframes flare{0%,100%{transform:scale(.6,.3);opacity:0}5%{transform:scale(1,1);opacity:1}"
+           "18%{transform:scale(.9,.8);opacity:.95}26%{transform:scale(.6,.35);opacity:.5}32%{transform:scale(.5,.2);opacity:0}}"
+           "@keyframes fglow{0%,100%{opacity:.05}8%{opacity:.4}25%{opacity:.1}}"
+           "@keyframes flk{0%,12.49%{opacity:1}12.5%,100%{opacity:0}}")
+defs.append('<radialGradient id="fg"><stop offset="0" stop-color="#d9a066" stop-opacity=".8"/>'
             '<stop offset="1" stop-color="#a8623a" stop-opacity="0"/></radialGradient>')
+
+
+def flame_frames(n=8, res=4, w=12, h=18):
+    """Gas quemándose en la punta de una chimenea: lenguas que suben, se angostan y se cortan."""
+    gy, gx = np.mgrid[0:h * res, 0:w * res]; s = 1 - (gy + .5) / (h * res); x = (gx + .5) / res - w / 2; out = []
+    big, sm = fbm(w * res, h * res * 2, 531, base=3, octaves=3), fbm(w * res, h * res * 2, 537, base=7, octaves=2)
+    loop = lambda t, o: np.roll(np.where(np.arange(t.shape[0])[:, None] < t.shape[0], lerp(t, np.roll(t, t.shape[0] // 2, 0), (.5 + .5 * np.cos(np.arange(t.shape[0]) / t.shape[0] * 2 * np.pi))[:, None]), t), -o, 0)[:h * res]
+    for f in range(n):
+        o = round(f / n * h * res * 2); a, b = loop(big, o), loop(sm, o)
+        c = x - (a - .5) * 6.5 * s ** 1.3 - 1.6 * s ** 2; wid = 3.4 * np.clip(s * 7 + .35, 0, 1) * (1 - s) ** .75 + .1
+        e = 1 - np.abs(c) / wid - (b - .42) * 2.1 * s - .25 * s
+        col = ramp(np.clip(e, 0, 1), [(0, (120, 48, 24)), (.22, (190, 92, 38)), (.5, (228, 156, 74)), (.8, (246, 220, 168)), (1, (250, 238, 210))])
+        out.append(rgba(posterize(col, 24, 4), (e > .04) * np.where(e < .2, 170, 245)))
+    return out, w, h
+
+
+FLAME, FW_, FH_ = flame_frames()
 for i, sx in enumerate(stacks):
     dur, dl = random.uniform(5, 8), random.uniform(0, 5)
     top = HORIZON - 14
-    body.append(f'<ellipse cx="{sx + 1}" cy="{top - 4}" rx="16" ry="12" fill="url(#fg)" '
-                f'style="animation:fglow {dur:.1f}s {dl:.1f}s infinite"/>')
-    flame = (rect(sx, top - 3, 2, 3, "#f0dcb0") + rect(sx - 1, top - 7, 4, 4, "#d9a860")
-             + rect(sx, top - 11, 2, 4, "#b87840") + rect(sx + 1, top - 13, 1, 2, "#8a5234"))
-    body.append(f'<g style="transform-origin:{sx + 1}px {top}px;animation:flare {dur:.1f}s {dl:.1f}s infinite">{flame}</g>')
+    body.append(f'<ellipse cx="{sx + 1}" cy="{top - 4}" rx="18" ry="14" fill="url(#fg)" '
+                f'style="animation:fglow {dur:.1f}s {-dl:.1f}s infinite"/>')
+    fr = "".join(f'<g opacity="{int(j == 0)}" style="animation:flk .8s {(j - 8) * .1:.1f}s infinite steps(1)"><g transform="translate({sx + 1 - FW_ / 2} {top - FH_}) scale(.25)">{image(q, up=1)}</g></g>' for j, q in enumerate(FLAME))
+    body.append(f'<g opacity="0" style="transform-origin:{sx + 1}px {top}px;animation:flare {dur:.1f}s {-dl:.1f}s infinite">{fr}</g>')
 
 # ============================================================ 4. reflectores desde la ciudad
 defs.append('<linearGradient id="sl" x1="0" y1="1" x2="0" y2="0">'
