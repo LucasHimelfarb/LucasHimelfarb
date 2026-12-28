@@ -693,23 +693,26 @@ for i_ in range(SPIN_N):
 VEH_COLS = [(150, 36, 40), (52, 72, 110), (196, 194, 184), (36, 40, 44), (80, 98, 72), (120, 120, 124), (96, 60, 44)]
 
 
-# fachada cercana + vereda: un tile de 320 px que se repite y se desplaza (dibujado a S x)
-near = np.zeros((H * S, TW * S, 4))
+# fachadas y vereda de enfrente: un tramo de TW que se repite y se desplaza, dibujado a BS x
+BS = HR
 AVE_TOP = 74                                                          # base de los edificios (vereda de enfrente)
+
+
+near = np.zeros(((AVE_TOP + 4) * BS, TW * BS, 4))
 
 
 def sl(a, b):
     """Tramo lógico [a, b) como slice de píxeles dibujados."""
-    return slice(int(round(a * S)), int(round(b * S)))
+    return slice(int(round(a * BS)), int(round(b * BS)))
 
 
 def centers(a, b):
     """Centros (en coordenadas lógicas) de los píxeles dibujados del tramo [a, b)."""
-    return a + (np.arange(int(round((b - a) * S))) + .5) / S
+    return a + (np.arange(int(round((b - a) * BS))) + .5) / BS
 
 
 class SDraw:
-    """ImageDraw sobre un lienzo a S x con las coordenadas de píxel lógico de antes:
+    """ImageDraw sobre un lienzo a BS x con las coordenadas de píxel lógico de antes:
     rect/ellipse con extremos inclusivos (como PIL a 1x) y líneas de un píxel lógico de grueso."""
 
     def __init__(self, im):
@@ -717,11 +720,11 @@ class SDraw:
 
     def rect(self, xy, fill):
         x0, y0, x1, y1 = xy
-        self.d.rectangle([x0 * S, y0 * S, (x1 + 1) * S - 1, (y1 + 1) * S - 1], fill=fill)
+        self.d.rectangle([x0 * BS, y0 * BS, (x1 + 1) * BS - 1, (y1 + 1) * BS - 1], fill=fill)
 
     def ellipse(self, xy, fill):
         x0, y0, x1, y1 = xy
-        self.d.ellipse([x0 * S, y0 * S, (x1 + 1) * S - 1, (y1 + 1) * S - 1], fill=fill)
+        self.d.ellipse([x0 * BS, y0 * BS, (x1 + 1) * BS - 1, (y1 + 1) * BS - 1], fill=fill)
 
     def hline(self, x0, x1, y, fill):
         self.rect([x0, y, x1, y], fill)
@@ -730,7 +733,7 @@ class SDraw:
         self.rect([xy[0], xy[1], xy[0], xy[1]], fill)
 
 
-JOINT = max(1, S * 2 // 3)                                            # grosor de las juntas entre edificios
+JOINT = max(1, BS * 2 // 3)                                            # grosor de las juntas entre edificios
 x = 0
 # piedra caliza clara, como los monumentos de Washington DC
 KIND_OVERRIDE = {0: "grand", 1: "billboard_led", 5: "grand", 7: "billboard_rabbit"}   # índices de edificios de frente
@@ -742,12 +745,13 @@ fi = 0
 
 def front_building(x, bw, c, top, kind, aw, fi):
     xe = min(TW, x + bw)
-    yy_, xx_ = np.meshgrid(centers(0, AVE_TOP), centers(x, xe), indexing="ij")
+    n_ = 2                                                # supermuestreo
+    yy_, xx_ = np.meshgrid((np.arange(AVE_TOP * BS * n_) + .5) / (BS * n_), x + (np.arange((xe - x) * BS * n_) + .5) / (BS * n_), indexing="ij")
     u_f = xx_ - x if kind == "grand" or kind.startswith("billboard") else xx_ - x - (bw % 40) / 2
     face = facade(u_f, AVE_TOP - yy_, AVE_TOP - top, c, aw, 1.0, ("f", fi), kind, width=bw)
-    near[sl(0, AVE_TOP), sl(x, xe), :3] = face
+    near[sl(0, AVE_TOP), sl(x, xe), :3] = face.reshape(AVE_TOP * BS, n_, (xe - x) * BS, n_, 3).mean((1, 3))
     near[sl(0, AVE_TOP), sl(x, xe), 3] = 255
-    x0_ = int(round(x * S)); x1_ = int(round(xe * S))
+    x0_ = int(round(x * BS)); x1_ = int(round(xe * BS))
     near[sl(0, AVE_TOP), x0_:x0_ + JOINT, :3] = np.clip(c + 14, 0, 255)            # juntas entre edificios
     near[sl(0, AVE_TOP), x1_ - JOINT:x1_, :3] = c * .78
 
@@ -852,16 +856,16 @@ def rabbit_art(w, h):
     uf = h / 26.0
     def tx(s_, x, y, k, c):
         for px_, py_ in sign_px(s_)[0]:
-            for o_, cc in ((1, (6, 14, 12)), (0, c)):
+            for o_, cc in ((2, (6, 14, 12)), (0, c)):
                 d.rectangle([x + px_ * k + o_, y + py_ * k + o_, x + px_ * k + k - 1 + o_, y + py_ * k + k - 1 + o_], fill=cc)
     X = int(26 * uf)
-    tx("FOLLOW", X, int(6 * uf), 2, (150, 196, 164)); tx("THE WHITE", X, int(12 * uf), 2, (240, 244, 234)); tx("RABBIT", X, int(18 * uf), 2, (240, 244, 234))
+    tx("FOLLOW", X, int(6 * uf), 4, (150, 196, 164)); tx("THE WHITE", X, int(12 * uf), 4, (240, 244, 234)); tx("RABBIT", X, int(18 * uf), 4, (240, 244, 234))
     return np.asarray(out, float)
 
 
 _rb = blds[7]                                            # el cartel del conejo, dentro del marco de billboard()
-_ra = rabbit_art(int(round((_rb[1] - 9) * S)), 26 * S)
-near[sl(AVE_TOP - G_FLOOR - 4.6 - 26, AVE_TOP - G_FLOOR - 4.6), int(round((_rb[0] + 4.5) * S)):int(round((_rb[0] + 4.5) * S)) + _ra.shape[1], :3] = _ra
+_ra = rabbit_art(int(round((_rb[1] - 9) * BS)), 26 * BS)
+near[sl(AVE_TOP - G_FLOOR - 4.6 - 26, AVE_TOP - G_FLOOR - 4.6), int(round((_rb[0] + 4.5) * BS)):int(round((_rb[0] + 4.5) * BS)) + _ra.shape[1], :3] = _ra
 
 def vehicle_end(width, body, rear=False, res=S, sign=False):
     """Auto visto de frente (faros) o de atrás (luces rojas), con capó o baúl en escorzo. sign: cartel de taxi. Alto/ancho reales."""
@@ -915,7 +919,7 @@ def vehicle_end(width, body, rear=False, res=S, sign=False):
 # ============================================================ locales a la calle
 # Cada local es un volumen: pilastras, zócalo, vidriera hundida con interior en perspectiva, entrada
 # retirada, toldo con caída y cartel. Se dibujan supersampleados y se pegan sobre la planta baja.
-SK = 4                                                   # supermuestreo sobre S
+SK = 2                                                   # supermuestreo sobre BS
 SHOP_H = 32.0                                            # alto de la planta baja (unidades)
 
 
@@ -923,8 +927,8 @@ class Shop:
     """Lienzo de un local: x desde su borde izquierdo, v = altura sobre la vereda."""
 
     def __init__(self, w, seed):
-        self.w, self.k, self.r = w, S * SK, random.Random(seed)
-        self.im = Image.new("RGBA", (int(round(w * S)) * SK, int(SHOP_H * S) * SK), (0, 0, 0, 255))
+        self.w, self.k, self.r = w, BS * SK, random.Random(seed)
+        self.im = Image.new("RGBA", (int(round(w * BS)) * SK, int(SHOP_H * BS) * SK), (0, 0, 0, 255))
         self.texts = []
 
     def pt(self, x, v):
@@ -983,10 +987,11 @@ class Shop:
 
     def render(self):
         out = self.im.resize((self.im.width // SK, self.im.height // SK), Image.BOX).convert("RGB"); d = ImageDraw.Draw(out)
-        for s, xc, v, c, k, sh in self.texts:             # k = 1: letra chica de 3x5; k = 2: cartel de 5x7
-            pts, tw_, th_ = (list(mini_px(s, 0, 0)), len(s) * 4 - 1, 5) if k == 1 else (*sign_px(s), 7)
-            x0 = int(round(xc * S - tw_ * k / 2)); y0 = int(round((SHOP_H - v) * S)) - th_ * k
-            for off, col in ((1, sh), (0, c)):
+        for s, xc, v, c, k1, sh in self.texts:            # k1 = 1: letra chica de 3x5; 2: cartel de 5x7
+            k = k1 * BS // S
+            pts, tw_, th_ = (list(mini_px(s, 0, 0)), len(s) * 4 - 1, 5) if k1 == 1 else (*sign_px(s), 7)
+            x0 = int(round(xc * BS - tw_ * k / 2)); y0 = int(round((SHOP_H - v) * BS)) - th_ * k
+            for off, col in ((BS // S, sh), (0, c)):
                 if col:
                     for x, y in pts:
                         d.rectangle([x0 + x * k + off, y0 + y * k + off, x0 + x * k + k - 1 + off, y0 + y * k + k - 1 + off], fill=col)
@@ -1308,12 +1313,10 @@ for i_, make in SHOPS.items():
 GX, GW, VY = 168, 92, 60                                              # hueco de la bocacalle
 GC = GX + GW / 2
 near[sl(0, AVE_TOP), sl(GX, GX + GW), 3] = 0
-cv = Image.new("RGBA", (TW * S, H * S), (0, 0, 0, 0)); cd = SDraw(cv)
+cv = Image.new("RGBA", (TW * BS, (AVE_TOP + 4) * BS), (0, 0, 0, 0)); cd = SDraw(cv)
 cd.rect([0, AVE_TOP, TW, AVE_TOP + 3], fill=(150, 158, 140, 255))      # vereda de enfrente
 cd.hline(0, TW, AVE_TOP + 3, fill=(190, 196, 180, 255))                # cordón
-cd.d.rectangle([0, (AVE_TOP + 3) * S, TW * S, (AVE_TOP + 3) * S], fill=(222, 226, 212, 255))  # canto iluminado del cordón
-cd.rect([0, AVE_TOP + 4, TW, GROUND - 1], fill=(64, 70, 68, 255))     # calzada
-cd.hline(0, TW, GROUND - 1, fill=(44, 50, 48, 255))
+cd.d.rectangle([0, (AVE_TOP + 3) * BS, TW * BS, (AVE_TOP + 3) * BS + 1], fill=(222, 226, 212, 255))  # canto iluminado del cordón
 cva = np.asarray(cv, dtype=float)
 m = cva[..., 3] > 0
 near[m, :3] = cva[m, :3]; near[m, 3] = 255
@@ -1488,10 +1491,10 @@ lrgb = np.where(lam > 0, la[..., :3] / np.maximum(lam, 1e-6), 0)
 corr[..., :3] = corr[..., :3] * (1 - lam) + lrgb * lam
 corr[..., 3] = np.maximum(corr[..., 3], (lam[..., 0] > .35) * 255)
 cm = corr[..., 3] > 0
-reg = near[cy0 * S:cy0 * S + corr.shape[0], GX * S:GX * S + corr.shape[1]]
+corr, cm = (np.repeat(np.repeat(q_, BS // S, 0), BS // S, 1) for q_ in (corr, cm))
+reg = near[cy0 * BS:cy0 * BS + corr.shape[0], GX * BS:GX * BS + corr.shape[1]]
 reg[cm, :3] = corr[cm, :3]; reg[cm, 3] = 255
 
-near[sl(GROUND, H), :, 3] = 255
 # suelo: la calzada y nuestra vereda van en rasters propios, a HR x
 def ground_noise(shape, cx_, cy_, seed):
     """Ruido suave 0..1 que empalma en los bordes del tramo. cx_, cy_: tamaño de la mancha en píxeles."""
@@ -1800,10 +1803,11 @@ def planter(width, seed, res=S):
 
 def bake(im, x0, base_y):
     """Pega un sprite (a S x) en el tile: x0 y base_y lógicos; la última fila cae en la fila lógica base_y."""
+    im = im.resize((im.width * BS // S, im.height * BS // S), Image.NEAREST)
     a_ = np.asarray(im, dtype=float)
     ys_, xs_ = np.nonzero(a_[..., 3] > 0)
-    ty, tx = ys_ + int(round(base_y * S + S - im.height)), (xs_ + int(round(x0 * S))) % (TW * S)
-    ok = (ty >= 0) & (ty < H * S)
+    ty, tx = ys_ + int(round(base_y * BS + BS - im.height)), (xs_ + int(round(x0 * BS))) % (TW * BS)
+    ok = (ty >= 0) & (ty < near.shape[0])
     near[ty[ok], tx[ok], :3] = a_[ys_[ok], xs_[ok], :3]
     near[ty[ok], tx[ok], 3] = 255
 
@@ -1816,11 +1820,9 @@ for bi_ in (0, 5):                                           # macetones a los l
         bake(pl, bx_ + bw_ / 2 + side_ * 23 - lw(pl) / 2, AVE_TOP + 1)
 OUR_TREES = (24, 458, 612)                                  # (los canteros van en la capa del árbol)
 
+near[sl(0, 14), :, 3] = 0                                  # (queda fuera del cuadro)
 near_rgb = posterize(np.clip(near[..., :3], 0, 255), 236, 4)
-near_full = np.dstack([near_rgb, near[..., 3]]).astype(np.uint8)
-near_im = Image.fromarray(near_full, "RGBA")           # (completo, para inspección)
-top_arr = near_full.copy(); top_arr[GROUND * S:, :, 3] = 0
-tile = image(Image.fromarray(top_arr, "RGBA")).replace("<image ", '<image id="tileA" ', 1) + f'<use href="#tileA" x="-{TW}"/>'      # (embebido una sola vez)
+tile = tile_image(Image.fromarray(np.dstack([near_rgb, near[..., 3]]).astype(np.uint8), "RGBA"), 0, AVE_TOP + 4, "tileA")
 # fase del tile: al congelar, la senda queda justo debajo de Claude y Lucas (x ≈ 93..185)
 TILE0 = 93 - GX - NEAR_SPEED * F0
 body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}">{tile}{tile_image(paint_avenue(), AVE_TOP + 4, GROUND - AVE_TOP - 4, "roadA")}</g>')
