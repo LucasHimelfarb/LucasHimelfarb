@@ -3178,52 +3178,154 @@ scene = (f'<g style="{WALK_VIS}">{image(pcar, PCX, p_y)}{image(vcar, VCX, v_y)}{
 patrol = "".join(f'<g transform="translate({off} 0)">{scene}</g>' for off in (0, -TW))
 body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}">{patrol}</g>')
 
-# ============================================================ contenedor de basura desbordado (cuadra larga)
-def dumpster(length, res=S):
-    """Contenedor de carga frontal (de los que levanta el camión), con la tapa abierta y desbordado de bolsas."""
-    S_ = 4 * res
-    L_ = length * S_
-    Hb_ = length * .55 * S_                                  # caja (~1.1 m de alto para ~1.9 m de largo)
-    pad = int(Hb_ * .7)                                      # lugar para la montaña de bolsas
-    im_ = Image.new("RGBA", (int(L_ + 14 * S_), int(Hb_ + pad + 2 * S_)), (0, 0, 0, 0)); d_ = ImageDraw.Draw(im_)
-    ox, oy = 4 * S_, pad
-    grn, grn_hi, grn_sh = (40, 78, 58), (66, 108, 82), (24, 48, 36)
-    d_.ellipse([ox - 2 * S_, oy + Hb_ - S_, ox + L_ + 6 * S_, oy + Hb_ + 2.4 * S_], fill=(0, 0, 0, 110))      # sombra
-    rng_b = random.Random(9)
-    bags = [(70, 74, 78), (24, 26, 30), (214, 214, 206), (36, 38, 42), (150, 154, 156), (20, 22, 26)]
-    for _ in range(26):                                      # bolsas que desbordan por arriba
-        bx_ = ox + rng_b.uniform(-.05, 1.0) * L_
-        by_ = oy + rng_b.uniform(-.62, .05) * Hb_
-        rw_, rh_ = rng_b.uniform(.12, .22) * L_, rng_b.uniform(.22, .36) * Hb_
-        col_b = rng_b.choice(bags)
-        d_.ellipse([bx_ - rw_ / 2, by_ - rh_ / 2, bx_ + rw_ / 2, by_ + rh_ / 2], fill=col_b)
-        d_.line([(bx_ - rw_ * .2, by_ - rh_ * .3), (bx_ + rw_ * .05, by_ - rh_ * .38)],
-                fill=tuple(min(255, c_ + 60) for c_ in col_b), width=S_)                                     # brillo del plástico
-        d_.polygon([(bx_ - S_, by_ - rh_ / 2), (bx_ + S_, by_ - rh_ / 2), (bx_, by_ - rh_ / 2 - 1.6 * S_)], fill=col_b)  # nudo
-    # caja: algo más ancha arriba, con nervaduras y guías para las horquillas
-    d_.polygon([(ox, oy), (ox + L_, oy), (ox + L_ - .04 * L_, oy + Hb_), (ox + .04 * L_, oy + Hb_)], fill=grn)
-    d_.rectangle([ox - S_, oy - S_, ox + L_ + S_, oy + S_], fill=grn_hi)                                       # borde superior
-    for rx_ in np.linspace(.12, .88, 5):
-        d_.rectangle([ox + rx_ * L_ - S_ * .6, oy + 2 * S_, ox + rx_ * L_ + S_ * .6, oy + Hb_ - 2 * S_], fill=grn_sh)
-    d_.rectangle([ox + .05 * L_, oy + .34 * Hb_, ox + .95 * L_, oy + .5 * Hb_], fill=grn_sh)                 # guías de las horquillas
-    d_.rectangle([ox + .06 * L_, oy + .36 * Hb_, ox + .94 * L_, oy + .4 * Hb_], fill=(14, 22, 18))
-    for ru in (.2, .8):                                                                                       # ruedas
-        d_.ellipse([ox + ru * L_ - 2 * S_, oy + Hb_ - 1.5 * S_, ox + ru * L_ + 2 * S_, oy + Hb_ + 2.5 * S_], fill=(16, 16, 18))
-    # tapas abiertas hacia atrás
-    d_.polygon([(ox + .02 * L_, oy - S_), (ox + .5 * L_, oy - S_), (ox + .46 * L_, oy - .5 * Hb_), (ox + .05 * L_, oy - .42 * Hb_)],
-               fill=(30, 34, 36))
-    d_.polygon([(ox + .5 * L_, oy - S_), (ox + .98 * L_, oy - S_), (ox + .9 * L_, oy - .36 * Hb_), (ox + .54 * L_, oy - .44 * Hb_)],
-               fill=(36, 40, 42))
-    for bx_, sc_ in ((ox + L_ + 5 * S_, 1.0), (ox - 2 * S_, .8)):                                            # bolsas en el piso
-        d_.ellipse([bx_ - 3.4 * S_ * sc_, oy + Hb_ - 6 * S_ * sc_, bx_ + 3.4 * S_ * sc_, oy + Hb_ + .6 * S_], fill=(26, 28, 32))
-        d_.line([(bx_ - S_, oy + Hb_ - 4.6 * S_ * sc_), (bx_ + .6 * S_, oy + Hb_ - 5 * S_ * sc_)], fill=(90, 94, 100), width=S_)
-    return _finish(im_, int(im_.width / 4), int(im_.height / 4))
+def _hd(im, w, h, colors):
+    """Reduce, limita la paleta y deja el sprite listo para image() con su propia escala."""
+    a = np.asarray(_finish(im, w, h)).copy()
+    m = a[..., 3] > 0
+    a[..., :3] = posterize(np.where(m[..., None], a[..., :3], a[m][:, :3].mean(0)).astype(float), colors, 3)
+    out = Image.fromarray(a, "RGBA"); out.info = dict(res=HR)
+    return out
+
+
+# ============================================================ contenedor de basura (cuadra larga)
+def _grime(shape, cell, seed):
+    """Ruido suave 0..1 para mugre, óxido y arrugas."""
+    r = np.random.default_rng(seed)
+    n = np.zeros(shape)
+    for c, w in ((cell, .6), (cell / 2.6, .3), (cell / 6, .1)):
+        g = r.random((int(shape[0] / c) + 2, int(shape[1] / c) + 2))
+        n += w * np.asarray(Image.fromarray((g * 255).astype(np.uint8)).resize(shape[::-1], Image.BICUBIC), float) / 255
+    return n
+
+
+def trash_bag(w, h, col, seed, gloss=1.0):
+    """Bolsa de consorcio atada: volumen, pliegues que salen del nudo y brillo de plástico. Tamaño en píxeles."""
+    r = random.Random(seed)
+    yy_, xx_ = np.mgrid[0:h, 0:w]
+    x, y = (xx_ + .5) / w * 2 - 1, (yy_ + .5) / h
+    ph = [r.uniform(0, 6.3) for _ in range(5)]
+    yk = .2                                              # altura del nudo
+    half = np.interp(y, [0, .05, .14, yk, .27, .42, .66, .88, 1], [.2, .26, .13, .1, .34, .72, .95, .93, .74])
+    half = half * (1 + .05 * np.sin(y * 17 + ph[0]) + .03 * np.sin(y * 31 + ph[1]))
+    lean = .1 * np.sin(ph[2]) * (1 - y)
+    u = (x - lean) / half
+    m = np.abs(u) < 1
+    ang = np.arctan2(x - lean, np.maximum(.02, y - yk + .04))
+    wr = np.sin(ang * 15 + ph[3] + 2.2 * np.sin(y * 6 + ph[4])) * np.clip(1.25 - y, .25, 1) + .6 * np.sin(ang * 31 + y * 9 + ph[1])
+    nz = np.sqrt(np.clip(1 - u ** 2, 0, 1))
+    lam = np.clip(-.55 * u * .8 + .62 * nz + .5 * (.55 - y), 0, 1.3)
+    k = .45 + .75 * lam + .16 * wr
+    c = np.array(col, float) * k[..., None]
+    sp = np.clip(wr - .72, 0, 1) * 2.2 * np.clip(lam - .25, 0, 1) * gloss
+    sp += np.exp(-(((u + .42) / .13) ** 2 + ((y - .46) / .1) ** 2)) * .4 * gloss
+    c = c + (np.array([196, 208, 206.]) - c) * np.clip(sp, 0, .8)[..., None]
+    c = np.where((np.abs(y - yk) < .025)[..., None], np.array(col, float) * .4, c)
+    return Image.fromarray(np.dstack([np.clip(c, 0, 255), m * 255.]).astype(np.uint8), "RGBA")
+
+
+def dumpster(length):
+    """Contenedor de carga frontal: caja de chapa con nervios, una tapa cerrada y la otra volcada, bolsas y cartones."""
+    K = 4; k = HR * K
+    WU, HU, OX, TOP = length + 25, 38.0, 8.0, 15.5       # lienzo (px lógicos), margen izquierdo y borde de la caja
+    BW, BH = float(length), 19.0                         # caja
+    size = (int(WU * k), int(HU * k))
+    im = Image.new("RGBA", size, (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    P = lambda pts: [((OX + x) * k, (TOP + y) * k) for x, y in pts]
+    poly = lambda pts, c: d.polygon(P(pts), fill=c)
+    ln = lambda pts, c, w=.2: d.line(P(pts), fill=c, width=max(1, int(w * k)), joint="curve")
+    yy_, xx_ = np.mgrid[0:size[1], 0:size[0]]
+    X, Y = (xx_ + .5) / k - OX, (yy_ + .5) / k - TOP
+
+    def paint(pts, col):
+        nonlocal im, d
+        m = Image.new("L", size, 0); ImageDraw.Draw(m).polygon(P(pts), fill=255)
+        im.paste(Image.fromarray(np.clip(col, 0, 255).astype(np.uint8), "RGB"), (0, 0), m); d = ImageDraw.Draw(im)
+
+    def bag(x, base, w, h, col, seed, gloss=1.0, rot=0):
+        b = trash_bag(int(w * k), int(h * k), col, seed, gloss)
+        if rot:
+            b = b.rotate(rot, expand=True, resample=Image.BICUBIC)
+        q = P([(x, base)])[0]; im.alpha_composite(b, (max(0, int(q[0] - b.width / 2)), max(0, int(q[1] - b.height))))
+    big = _grime(size[::-1], 5 * k, 4); fine = _grime(size[::-1], 1.1 * k, 9); drip = _grime((8, size[0]), .5 * k, 21)[3][None, :]
+    blk, blk2, wht = (40, 43, 46), (52, 56, 58), (150, 152, 144)
+    mid = BW * .47
+    # tapa derecha volcada hacia atrás: se ve por dentro, con sus nervios
+    paint([(mid + .6, -1), (mid + 1.4, -11.6), (BW - 1.8, -11.2), (BW - .4, -1)], np.array([46, 50, 52.]) * (np.interp(Y, [-12, -10.6, -9.8, 0], [1.7, 1.15, .95, .5]) * (.88 + .24 * fine))[..., None])
+    for q in np.linspace(mid + 4, BW - 4, 4):
+        ln([(q, -11), (q - .1, -1)], (24, 27, 28), .5); ln([(q - .35, -11), (q - .45, -1)], (78, 84, 85), .18)
+    # interior: borde del fondo y bolsas que asoman
+    poly([(mid + .3, -3.2), (BW - .5, -3.2), (BW, 0), (mid, 0)], (13, 16, 15))
+    bag(mid + 5.4, 2.6, 9.6, 10.2, blk, 3); bag(BW - 4.6, 2.8, 9.0, 9.2, blk2, 8, rot=-9); bag(mid + 11.4, 3.2, 9.4, 9.0, wht, 5, .5, rot=5); bag(BW - 9.6, 3.6, 7.6, 6.4, blk, 14)
+    poly([(BW - 3.6, 1), (BW - 1.4, -7.6), (BW + 1.6, -6.8), (BW - .4, 1)], (138, 112, 78)); poly([(BW - 1.4, -7.6), (BW + 1.6, -6.8), (BW + 1.4, -6.2), (BW - 1.6, -7.0)], (178, 150, 108)); ln([(BW - .2, -7.0), (BW - 2.2, 0)], (104, 82, 56), .16)      # cartón asomado
+    # tapa izquierda cerrada (plástico negro), vista apenas desde arriba
+    lid = [(-.6, .2), (1.6, -4.4), (mid - .2, -4.6), (mid + .5, .2)]
+    paint(lid, np.array([48, 52, 54.]) * (np.interp(Y, [-4.6, -3.8, -1.2, .2], [1.75, 1.35, 1.0, .8]) * (.86 + .28 * fine))[..., None])
+    for q in np.linspace(.14, .86, 5):
+        a_, b_ = -.6 + (mid + 1.1) * q, 1.6 + (mid - 1.8) * q
+        ln([(b_, -4.3), (a_, 0)], (26, 29, 30), .5); ln([(b_ - .32, -4.3), (a_ - .32, 0)], (112, 120, 120), .2)
+    poly([(-.8, .1), (mid + .6, .1), (mid + .6, 1.3), (-.8, 1.3)], (34, 37, 39)); ln([(-.8, .2), (mid + .6, .2)], (108, 116, 116), .22)
+    ln([(mid * .4, 1.0), (mid * .6, 1.0)], (12, 14, 15), .55); ln([(mid * .4, .75), (mid * .6, .75)], (84, 90, 90), .14)            # manija
+    # caja: chapa verde con abolladuras, óxido que chorrea y mugre abajo
+    base = np.array([50, 88, 70.])
+    side = [(0, .6), (BW, .6), (BW - 1.3, BH - 2.0), (1.3, BH - 2.0)]
+    t = np.clip((Y - .6) / (BH - 2.6), 0, 1)
+    lit = np.interp(t, [0, .1, .45, 1], [1.16, 1.06, .94, .58]) * (1.06 - .2 * np.clip(X / BW, 0, 1)) * (.84 + .32 * big)
+    col = base * lit[..., None]
+    rust = np.clip((big * .55 + fine * .45 + .3 * t ** 2 - .66) * 5, 0, 1) * np.clip(.25 + 1.1 * t, 0, 1)
+    runs_ = np.clip((drip - .6) * 5, 0, 1) * np.clip(1 - np.abs(t - .3) * 1.5, 0, 1) * .5
+    col = col + (np.array([112, 66, 40.]) * (.7 + .5 * fine)[..., None] - col) * np.clip(rust + runs_ * .7, 0, .85)[..., None]
+    col = col + (np.array([26, 27, 25.]) - col) * (np.clip((t - .8) * 3.4, 0, .75) * (.5 + .7 * fine))[..., None]
+    col = col + (np.array([150, 172, 156.]) - col) * (np.clip((fine - .74) * 7, 0, .3) * (t < .7))[..., None]                       # pintura gastada
+    paint(side, col)
+    f = lambda x, y: (1.3 * y / (BH - 2.6) * (1 - 2 * x / BW) + x, y + .6)                                                      # la caja se angosta hacia abajo
+    for q in (4.6, 13.4, 24.6, 33.4):                                                                                            # nervios de chapa plegada
+        q = q * BW / 38
+        for o0, o1, m_ in ((-.95, -.55, 1.5), (-.55, .4, 1.08), (.4, .95, .52)):
+            paint([f(q + o0, .8), f(q + o1, .8), f(q + o1, BH - 3.2), f(q + o0, BH - 3.2)], col * m_)
+        paint([f(q + .95, .8), f(q + 1.7, .8), f(q + 1.5, BH - 3.2), f(q + .95, BH - 3.2)], col * .7)
+    paint([f(.1, 0), f(BW - .1, 0), f(BW - .1, 1.0), f(.1, 1.0)], col * np.where(Y < 1.0, 1.5, .95)[..., None])                    # refuerzo superior
+    paint([f(0, 1.0), f(BW, 1.0), f(BW, 1.9), f(0, 1.9)], col * .52)
+    paint([f(0, BH - 4.1), f(BW, BH - 4.1), f(BW, BH - 2.6), f(0, BH - 2.6)], col * np.where(Y < BH - 3.1, 1.35, .7)[..., None])   # zócalo
+    # bocas para las horquillas del camión, a los costados
+    for sx, x in ((-1, .5), (1, BW - .5)):
+        a_, b_ = (x - 2.6, x + .6) if sx < 0 else (x - .6, x + 2.6)
+        paint([(a_, 5.2), (b_, 5.2), (b_, 9.8), (a_, 9.8)], np.array([46, 80, 64.]) * np.interp(Y, [5.2, 5.7, 6.2, 9.2, 9.8], [1.8, 1.4, 1.0, .74, .45])[..., None] * (.8 + .4 * fine)[..., None])
+        c_ = a_ if sx < 0 else b_
+        poly([(c_ - .1 * sx - .5, 6.0), (c_ - .1 * sx + .5, 6.0), (c_ - .1 * sx + .5, 9.1), (c_ - .1 * sx - .5, 9.1)], (12, 15, 14))
+    ln([(-.2, 10.2), (1.0, 12.8)], (24, 40, 33), .5); ln([(BW + .2, 10.2), (BW - 1.0, 12.8)], (22, 36, 30), .5)
+    # rótulos: empresa pintada a plantilla, calco de advertencia y una firma en aerosol
+    u = k // 3
+
+    def stencil(px_, x, y, c, s_, wear):
+        q = P([(x, y)])[0]
+        for a_, b_ in px_:
+            x0, y0 = int(q[0] + a_ * s_), int(q[1] + b_ * s_)
+            if fine[min(y0, size[1] - 1), min(x0, size[0] - 1)] < wear:
+                d.rectangle([x0, y0, x0 + s_ - 1, y0 + s_ - 1], fill=c)
+    pts, w_ = sign_px("METRO")
+    stencil(pts, BW / 2 - w_ * u / k / 2, 3.6, (168, 180, 162), u, .8)
+    stencil(list(mini_px("WASTE CO", 0, 0)), BW / 2 - 31 * u / k / 2, 6.9, (150, 164, 148), u, .84)
+    poly([(6.6, 11.0), (10.8, 11.0), (10.8, 13.8), (6.6, 13.8)], (178, 160, 88)); ln([(7.1, 11.8), (10.3, 11.8)], (44, 40, 32), .35); ln([(7.1, 12.5), (9.8, 12.5)], (84, 76, 52), .2); ln([(7.1, 13.1), (10.1, 13.1)], (84, 76, 52), .2)
+    tag = _smooth_open([(26.6, 12.6), (27.4, 10.4), (28.2, 12.8), (29.0, 10.6), (29.4, 12.4), (30.4, 11.0), (30.0, 12.8), (31.4, 12.2), (32.6, 10.6), (32.2, 13.0), (27.2, 13.6)], 8)
+    ln([(x * BW / 38, y) for x, y in tag], (118, 142, 148), .3)
+    # ruedas giratorias
+    for x in (4.4, BW - 4.4):
+        poly([(x - 1.3, BH - 2.2), (x + 1.3, BH - 2.2), (x + .7, BH - .8), (x - .5, BH - .8)], (52, 56, 56)); ln([(x - 1.2, BH - 2.1), (x - .5, BH - .9)], (112, 118, 116), .2)
+        q = P([(x + .2, BH - .6)])[0]
+        for r_, c in ((1.45, (15, 16, 17)), (1.2, (36, 38, 39)), (.6, (92, 96, 95)), (.25, (30, 32, 33))):
+            d.ellipse([q[0] - r_ * k, q[1] - r_ * k, q[0] + r_ * k, q[1] + r_ * k], fill=c)
+    # al pie: cajas desarmadas apoyadas, dos bolsas y papeles
+    bot = BH + .85
+    paint([(BW + 1.2, bot), (BW + 3.4, 5.6), (BW + 8.8, 6.4), (BW + 7.4, bot)], np.array([150, 122, 86.]) * (np.interp(Y, [5.6, 6.2, bot], [1.25, 1.02, .66]) * (.86 + .28 * fine))[..., None])
+    ln([(BW + 6.0, 6.0), (BW + 4.4, bot)], (98, 76, 50), .22); ln([(BW + 2.4, 11.6), (BW + 8.0, 12.2)], (112, 88, 60), .2); ln([(BW + 3.4, 5.6), (BW + 8.8, 6.4)], (196, 168, 126), .25)
+    bag(BW + 10.6, bot, 9.2, 9.2, blk, 31); bag(BW + 4.6, bot + .1, 7.8, 7.0, blk2, 27); bag(-3.4, bot, 8.4, 8.2, blk, 41)
+    return _hd(im, size[0] // K, size[1] // K, 96)
 
 
 dump = dumpster(38)
-DX = 506                                                 # en la cuadra larga, contra el cordón
-DY = GROUND + 2 - lh(dump)
-dump_svg = (f'<g style="{WALK_VIS}">{image(dump, DX, DY)}</g>'
+DX = 502                                                 # en la cuadra larga, contra el cordón
+DY = GROUND + .6 - 15.5 - 19                             # las ruedas apoyan junto al cordón
+dump_svg = (f'<g style="{WALK_VIS}"><ellipse cx="{DX + 31}" cy="{GROUND + .7}" rx="29" ry="1.7" fill="#05080a" opacity=".5"/>{image(dump, DX, DY)}</g>'
             f'<g opacity="0" style="{FRZ_VIS}">{image(frozen(dump), DX, DY)}</g>')
 dump_svg = "".join(f'<g transform="translate({off} 0)">{dump_svg}</g>' for off in (0, -TW))
 body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}">{dump_svg}</g>')
