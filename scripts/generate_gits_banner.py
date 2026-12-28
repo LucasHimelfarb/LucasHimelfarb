@@ -396,8 +396,12 @@ def pyramid(rgb, alpha):
         rgb[q] = np.where((UX[q] < PYR_C)[..., None], np.array([70, 84, 92.]), np.array([34, 42, 50.])); alpha[q] = 255
 
 
+SPARK_AT = None
+
+
 def city_mid():
     """Ciudad cercana: pirámide, torres, pasarelas y carteles. Devuelve (svg, máscara para la luz del holograma)."""
+    global SPARK_AT
     rgb, al = np.zeros((H * CR, W * CR, 3)), np.zeros((H * CR, W * CR))
     flick_hd = [np.zeros((H * CR, W * CR, 4)) for _ in (0, 1)]
     pyramid(rgb, al)
@@ -429,6 +433,9 @@ def city_mid():
                 d.line([x + 1 + r_.randint(0, 1), yy_, x + 3 + r_.randint(0, 2), yy_], fill=col + (255,))
             xx_ = x + r_.randint(2, 4)
             d.line([xx_, y + j * 8, xx_, y + j * 8 + 5], fill=tuple(min(255, int(v * 1.25)) for v in col) + (255,))
+    # firma: una chispa ámbar en lo alto de una torre
+    b = min(tall, key=lambda b: abs(b["x"] + b["bw"] / 2 - 100))
+    SPARK_AT = (b["x"] + b["bw"] / 2, b["top"] + 8)
     a = np.asarray(im, float)
     svg_ = hd_image(a[..., :3], a[..., 3], 72)
     svg_ += f'<g transform="scale({1 / CR:.5f})">{image(np.asarray(signs), up=1)}</g>'
@@ -436,6 +443,17 @@ def city_mid():
         svg_ += (f'<g transform="scale({1 / CR:.5f})" style="animation:wfl {dur}s infinite steps(1)">'
                  f'{image(flick_hd[k_].astype(np.uint8), up=1)}</g>')
     return svg_, a[..., 3] > 0
+
+
+def spark_sign():
+    x, y = SPARK_AT
+    rays = "".join(f'<line x1="{x}" y1="{y}" x2="{x + np.cos(a) * r_:.2f}" y2="{y + np.sin(a) * r_:.2f}"/>'
+                   for a, r_ in zip(np.arange(8) * np.pi / 4 + .13, (2.1, 1.7) * 4))
+    defs.append('<radialGradient id="spk"><stop offset="0" stop-color="#d97757" stop-opacity=".5"/>'
+                '<stop offset="1" stop-color="#d97757" stop-opacity="0"/></radialGradient>')
+    css.append("@keyframes spk{0%,100%{opacity:.95}46%{opacity:.95}47%{opacity:.4}48%{opacity:.9}50%{opacity:.5}51%{opacity:.95}}")
+    return (f'<g style="animation:spk 8s infinite linear"><circle cx="{x}" cy="{y}" r="7" fill="url(#spk)"/>'
+            f'<g stroke="#e39a78" stroke-width=".55" shape-rendering="auto">{rays}</g></g>')
 
 
 def holo_spill(mask):
@@ -726,6 +744,7 @@ MID_B = SIL
 mid_svg, mid_mask = city_mid()
 body.append(mid_svg)
 css.append("@keyframes wfl{0%,100%{opacity:1}40%{opacity:1}41%{opacity:.1}63%{opacity:.1}64%{opacity:1}}")
+body.append(spark_sign())
 
 # ============================================================ 7. proyección holográfica en el smog
 # Publicidad gigante proyectada sobre la bruma, sin marco: los bordes se deshacen en el humo.
