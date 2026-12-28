@@ -2100,6 +2100,19 @@ led_layer = (f'<g style="animation:walkvis {T}s infinite linear">{glow}{"".join(
              f'style="animation:ledscan 2.2s infinite linear"/></g></g>'
              f'<g opacity="0" style="animation:frzvis {T}s infinite linear"><image x="{lx0}" y="{ly0}" width="{led_w}" height="{led_h}" preserveAspectRatio="none" '
              f'href="{uri(frames_led[0])}"/></g>')
+# televisores de la vidriera: el código cae y la estática parpadea
+defs.append('<clipPath id="tvclip">' + "".join(f'<rect x="{x:.2f}" y="{y:.2f}" width="{w_:.2f}" height="{h:.2f}"/>' for x, y, w_, h in tv_spots) + "</clipPath>")
+WHEEL_CSS.append("@keyframes tvfall{0%{transform:translateY(-5px)}100%{transform:translateY(6px)}}"
+                 "@keyframes tvflick{0%,100%{opacity:.05}20%{opacity:.3}45%{opacity:.1}60%{opacity:.36}80%{opacity:.16}}")
+r_tv = random.Random(303); tv_parts = []
+for k_, (x, y, w_, h) in enumerate(tv_spots):
+    if k_ % 3 == 0:
+        tv_parts.append(f'<rect x="{x:.2f}" y="{y:.2f}" width="{w_:.2f}" height="{h:.2f}" fill="#a9d8bd" style="animation:tvflick {r_tv.uniform(.7, 1.6):.2f}s infinite steps(5)"/>')
+    for _ in range(2):
+        cx_ = x + r_tv.uniform(.3, w_ - .8); d_ = r_tv.uniform(1.6, 3.4)
+        tv_parts.append(f'<path d="M{cx_:.2f} {y:.2f}v1.6" stroke="#8fe0ad" stroke-width=".4" stroke-dasharray=".4 .2" '
+                        f'style="animation:tvfall {d_:.2f}s -{r_tv.uniform(0, d_):.2f}s infinite linear"/>')
+led_layer += f'<g clip-path="url(#tvclip)">{"".join(tv_parts)}</g>'
 led_layer = "".join(f'<g transform="translate({off} 0)">{led_layer}</g>' for off in (0, -TW))
 body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}">{led_layer}</g>')
 
