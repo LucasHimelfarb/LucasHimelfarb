@@ -3247,6 +3247,10 @@ CAST = {
     # paseadora: tapado bordó largo, bufanda clara
     "paseadora": dict(fem=True, skin=SK_A, hair=(122, 84, 52), style="long", coat=(84, 46, 46), hem=.77, flare=.05, lapel="long", buttons=(34, 26, 26), scarf=(156, 146, 126), pants=(38, 36, 40), shoes="heel", boot=True, shoe=(54, 36, 28), gloves=(48, 36, 32), pose=(.25, .95)),
 }
+AGENT_LOOK = dict(skin=(206, 166, 138), hair=(50, 38, 30), style="slick", shades=True, earpiece=True, age=True, coat=(46, 52, 50), hem=.55, open=(204, 208, 200), tie=(16, 18, 18), lapel="short",
+                  cuff=True, pants=(42, 48, 46), shoe=(18, 18, 19), gloss=.3)
+RED_LOOK = dict(fem=True, skin=(232, 194, 166), hair=(214, 174, 96), style="long", coat=(196, 22, 40), sleeveless=True, hem=.71, closed=True, tail=True, gloss=.8, collar="none", no_pocket=True,
+                bare=True, pants=(226, 186, 158), shoes="heel", shoe=(170, 16, 32), item=("handbag", (70, 14, 24)), grade="red")
 # quién camina en cada lugar (los nombres respetan el ritmo y la altura que ya tenía cada peatón)
 CAST_NEAR = {1: "ejecutiva", 2: "obrero", 4: "abogado", 5: "piloto", 7: "campera", 10: "chaqueton"}
 # enfrente se ven a la vez que los de nuestra vereda: mismos cortes, otra ropa y otro pelo
@@ -3747,81 +3751,12 @@ crowd_back = [g_ for _, g_ in sorted(crowd_back, key=lambda c: c[0])]   # el car
 body.extend(crowd_back)
 
 # ============================================================ la mujer del vestido rojo (y el agente)
-def woman_in_red(h, frame, phase=None, amp=.4, res=S):
-    """Silueta de reloj de arena: vestido rojo ajustado a la rodilla, pelo rubio largo, tacos."""
-    h = int(round(h * res))
-    u = h / 24
-    w = int(12 * u) + 6
-    im = Image.new("RGBA", (w, h + 1), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    cx = w / 2
-    skin, skin_sh = (238, 204, 176), (214, 172, 146)
-    red, red_hi, red_sh = (212, 22, 44), (244, 70, 84), (150, 10, 30)
-    hair, hair_hi = (232, 192, 104), (250, 226, 150)
-    if phase is None:
-        phase = {0: .25, 1: 0.0}[frame]
-    sway = .35 * np.sin(2 * np.pi * phase) * u            # balanceo de cadera
-    foot = h - 1
-    knee = 15.6 * u
-    hip_w = 11.5 * u
-    legL = (foot - 1.0 * u) - hip_w
-    legs = gait_legs(phase, legL, amp)
-    ext = [legL * .5 * np.cos(t_) + legL * .5 * np.cos(t_ - k_) for t_, k_ in legs]
-    drop = legL - max(ext)
-    # piernas (de atrás primero), largas y finas, con tacos y rodilla
-    for i_, col in ((1, skin_sh), (0, skin)):
-        t_, k_ = legs[i_]
-        hxp = cx + sway
-        kx, ky = hxp - legL * .5 * np.sin(t_), hip_w + legL * .5 * np.cos(t_)
-        fx, fy = kx - legL * .5 * np.sin(t_ - k_), ky + legL * .5 * np.cos(t_ - k_) + 1.0 * u
-        limb(d, (hxp, hip_w), (kx, ky), 2.1 * u, 1.6 * u, col)
-        limb(d, (kx, ky), (fx, fy - 1.0 * u), 1.5 * u, 1.0 * u, col)
-        d.polygon([(fx - 1.2 * u, fy - .6 * u), (fx + .3 * u, fy - 1.2 * u), (fx + .5 * u, fy - .4 * u),
-                   (fx - 1.2 * u, fy)], fill=(176, 12, 34))                                     # zapato
-        d.line([(fx + .45 * u, fy - .5 * u), (fx + .5 * u, fy)], fill=(120, 6, 24), width=1)    # taco
-    # pelo largo por detrás (cae hasta media espalda y se mueve)
-    hx, hy = cx - .2 * u, 2.3 * u
-    flow = .35 * np.sin(2 * np.pi * phase + 1) * u
-    d.polygon([(hx - .2 * u, hy - 1.6 * u), (hx + 1.6 * u, hy - 1.2 * u), (hx + 2.3 * u + flow, hy + 3.5 * u),
-               (hx + 2.0 * u + flow, hy + 6.8 * u), (hx + .9 * u + flow, hy + 6.2 * u), (hx + .3 * u, hy + 2.6 * u)], fill=hair)
-    for k_, (a0_, a1_) in enumerate(((.9, 1.7), (1.4, 2.0))):                                    # mechones con brillo
-        d.line([(hx + a0_ * u, hy + .4 * u), (hx + a1_ * u + flow, hy + (5.2 + k_ * .8) * u)], fill=hair_hi, width=1)
-    # vestido: hombros, busto, cintura marcada, cadera, falda a la rodilla
-    body_pts = [(cx - 1.5 * u, 4.3 * u), (cx + 1.2 * u, 4.3 * u),               # hombros
-                (cx + 1.0 * u, 6.2 * u), (cx + .9 * u + sway * .3, 8.6 * u),       # espalda y cintura
-                (cx + 1.7 * u + sway, 10.8 * u), (cx + 1.4 * u + sway, knee),      # cadera y falda
-                (cx - 1.3 * u + sway, knee), (cx - 1.5 * u + sway, 10.8 * u),
-                (cx - .8 * u + sway * .3, 8.6 * u), (cx - 1.9 * u, 6.4 * u)]      # cintura y busto
-    d.polygon(body_pts, fill=red)
-    d.line([(cx - 1.6 * u, 5.0 * u), (cx - 1.8 * u, 6.3 * u)], fill=red_hi, width=1)           # brillo del busto
-    d.line([(cx - .9 * u + sway * .3, 8.8 * u), (cx - 1.4 * u + sway, 10.8 * u)], fill=red_hi, width=1)
-    d.line([(cx + .8 * u + sway * .3, 8.8 * u), (cx + 1.5 * u + sway, 10.8 * u)], fill=red_sh, width=1)
-    d.line([(cx - .4 * u + sway, 12 * u), (cx - .2 * u + sway, knee)], fill=red_sh, width=1)  # pliegue
-    # escote y hombros descubiertos
-    d.polygon([(cx - 1.4 * u, 4.2 * u), (cx + 1.1 * u, 4.2 * u), (cx + .6 * u, 4.9 * u), (cx - 1.2 * u, 5.0 * u)], fill=skin)
-    # brazo con balanceo y cartera chica
-    sw = .7 * np.sin(2 * np.pi * phase) * u               # opuesto a la pierna cercana (contenido)
-    limb(d, (cx + .1 * u, 4.8 * u), (cx + sw * .5, 7.6 * u), 1.4 * u, 1.2 * u, skin)
-    limb(d, (cx + sw * .5, 7.6 * u), (cx + sw, 10.2 * u), 1.2 * u, 1.0 * u, skin)
-    d.rectangle([cx + sw - .7 * u, 10.0 * u, cx + sw + .6 * u, 10.9 * u], fill=(30, 20, 24))
-    # cabeza: misma cara de perfil que el resto (pestañas, labios rojos), pelo rubio con brillo
-    d.rectangle([cx - .55 * u, 3.4 * u, cx + .25 * u, 4.4 * u], fill=skin)                         # cuello fino
-    look_w = dict(skin=skin, hair=hair, female=True, hair_style="long")
-    tr_w = dict(face_traits(look_w), nose=.82, chin=.02, glasses=None, lipstick=True)
-    patch, px0, py0 = head_patch(u, look_w, hx, hy, phase=phase, traits=tr_w)
-    paste_patch(im, patch, px0, py0)
-    out_ = Image.new("RGBA", im.size, (0, 0, 0, 0))
-    out_.paste(im, (0, int(round(drop))))                 # el pie de apoyo toca el piso
-    return out_
-
-
-AGENT = dict(coat=(36, 40, 40), shirt=(226, 230, 222), skin=(214, 172, 140), hair=(28, 24, 20), tie=(8, 8, 8),
-             shades=(6, 6, 8), earpiece=(200, 200, 190), pants=(30, 32, 34), coat_len=13.5, hair_style="slick")
 WY = LANE_FAR
 WH, APPEAR, TURN = round(PERSP_K * (WY - HORIZON)), 14.3 + SHIFT, 18.6 + SHIFT                                            # carril medio: entre la multitud y los protagonistas
 W_WORLD = 47 - NEAR_SPEED                                # su velocidad propia (WV relativo menos la cámara)
 A_w, cyc_w = gait_params(WH, W_WORLD)
-wred = walk_frames(lambda ph, a: woman_in_red(WH, 0, phase=ph, amp=a), A_w)
-wagt = walk_frames(lambda ph, a: figure(WH, 0, AGENT, phase=ph, amp=a), A_w)
+wred = walk_frames(lambda ph, a: civ(WH, RED_LOOK, ph, a), A_w)
+wagt = walk_frames(lambda ph, a: civ(WH, AGENT_LOOK, ph, a), A_w)
 # aparece de golpe (con un parpadeo) y cruza; al "mirá de nuevo" se vuelve agente
 css.append(f"@keyframes wred{{0%,{pct(APPEAR) - .001:.3f}%{{opacity:0}}{pct(APPEAR):.3f}%{{opacity:1}}"
            f"{pct(APPEAR + .08):.3f}%{{opacity:.15}}{pct(APPEAR + .16):.3f}%,{pct(TURN) - .001:.3f}%{{opacity:1}}"
