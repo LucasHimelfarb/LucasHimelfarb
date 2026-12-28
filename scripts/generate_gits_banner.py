@@ -207,9 +207,6 @@ scene = np.where(far_lights[..., None] > 0, lerp(far_col, lights_col, far_lights
 
 # resplandor del horizonte sobre todo
 glow = np.exp(-((yy - HORIZON) / 18) ** 2)[..., None] * np.array([40, 34, 22])
-layer_bg = posterize(sky + glow * .6, 40)
-body.append(image(rgba(layer_bg, np.full((H, W), 255))))
-
 # ============================================================ arquitectura en alta resolución
 # Las siluetas salen de silhouette() (SIL las registra); acá se construyen a CR píxeles por unidad:
 # dos caras por torre, ventanas mínimas (lo que da la escala), pilastras, entrepisos técnicos y remates.
@@ -474,6 +471,8 @@ def holo_spill(mask):
     return np.round(e * 10) / 10
 
 
+hd_ = lambda a: np.dstack([np.asarray(Image.fromarray(a[..., i].astype(np.float32), "F").resize((W * CR, H * CR), Image.BICUBIC)) for i in range(3)]).astype(float)
+body.append(f'<g transform="scale({1 / CR:.5f})">{image(rgba(posterize(hd_(sky + glow * .6), 64, 5), np.full((H * CR, W * CR), 255)), up=1)}</g>')
 body.append(city_far())
 
 # ============================================================ 3. llamaradas (animadas)
@@ -629,23 +628,25 @@ for lane, (ly, n, dur) in enumerate([(30, 5, 34), (44, 6, 28), (58, 4, 22)]):
         col = "#dcd0b4" if ltr else "#b0484c"
         body.append(f'<g opacity="{.35 + lane * .15:.2f}" style="transform:translate({a}px,{ly}px);'
                     f'animation:{k} {dur * random.uniform(.8, 1.3):.1f}s {-random.uniform(0, dur):.1f}s infinite linear">'
-                    f'{rect(0, 0, 2, 1, col)}</g>')
+                    f'{rect(0, .3, .9, .45, col)}{rect(1.5, .3, .45, .45, col)}</g>')
 body.append(flight(37, .4, 44, -6, True, .75))    # auto volador muy lejano
 
 # ============================================================ 5. niebla lejana (deriva)
+FOG_R = 2
+
+
 def fog_layer(y0, y1, seed, color, maxa, dur, rev=False):
-    n = fbm(W, H, seed, base=4, octaves=3, tile=True)
-    prof = np.clip(1 - np.abs((yy - (y0 + y1) / 2) / ((y1 - y0) / 2)), 0, 1) ** 1.5
+    w, h = W * FOG_R, H * FOG_R; y = (np.arange(h)[:, None] + .5) / FOG_R
+    n = fbm(w, h, seed, base=4, octaves=5, tile=True)
+    prof = np.clip(1 - np.abs((y - (y0 + y1) / 2) / ((y1 - y0) / 2)), 0, 1) ** 1.5
     a = np.clip((n - .35) * 2.2, 0, 1) * prof
-    a = np.round(a * 4) / 4 * maxa  # alfa escalonado (look pixel)
-    a = np.where(bayer(H, W) + .5 < (a / maxa) * 1.2, a, a * .5)
-    layer = rgba(np.broadcast_to(np.array(color, float), (H, W, 3)), a * 255)
-    k = nid("fog")
+    a = np.floor(a * 14 + bayer(h, w) + .5) / 14 * maxa * .8                      # escalones chicos y tramados: humo, no manchas
+    k = nid("fog"); fid = nid("fo")
     frm, to = (-W, 0) if rev else (0, -W)
     css.append(f"@keyframes {k}{{from{{transform:translateX({frm}px)}}to{{transform:translateX({to}px)}}}}")
-    img = image(layer)
-    img2 = image(layer, x=W)
-    return f'<g style="animation:{k} {dur}s infinite linear">{img}{img2}</g>'
+    img = image(rgba(np.broadcast_to(np.array(color, float), (h, w, 3)), a * 255), up=1)
+    return (f'<g style="animation:{k} {dur}s infinite linear"><g id="{fid}"><g transform="scale({1 / FOG_R})">{img}</g></g>'
+            f'<use href="#{fid}" x="{W}"/></g>')
 
 
 body.append(fog_layer(70, 112, 31, (98, 114, 122), .35, 90))
@@ -972,11 +973,11 @@ def hologram(img, seed):
 
 def glow_haze(col, seed):
     """Luz que la proyección derrama en la bruma: manchas de humo iluminado en lugar de un óvalo liso."""
-    n = np.clip((fbm(W, H, seed, base=6, octaves=4) - .5) * 2.2 + .5, 0, 1)
-    d_ = np.hypot((xx - HOLO_CX) / 74, (yy - HOLO_CY) / 48)
-    a = np.clip(1 - d_, 0, 1) ** 1.5 * (.35 + .9 * n)
-    a = np.floor(a * 9 + bayer(H, W) + .5) / 9               # tramado: se funde sin escalones
-    return rgba(np.broadcast_to(np.array(col, float), (H, W, 3)), np.clip(a, 0, 1) * 200)
+    w, h = W * 2, H * 2; y, x = np.mgrid[0:h, 0:w] / 2
+    n = np.clip((fbm(w, h, seed, base=6, octaves=5) - .5) * 2.2 + .5, 0, 1)
+    a = np.clip(1 - np.hypot((x - HOLO_CX) / 74, (y - HOLO_CY) / 48), 0, 1) ** 1.5 * (.35 + .9 * n)
+    a = np.floor(a * 24 + bayer(h, w) + .5) / 24             # tramado fino: se funde sin escalones
+    return f'<g transform="scale(.5)">{image(rgba(np.broadcast_to(np.array(col, float), (h, w, 3)), np.clip(a, 0, 1) * 200), up=1)}</g>'
 
 
 def screen_keys(name, i):
@@ -996,14 +997,14 @@ for i, (make, hi) in enumerate(zip((holo_eye, holo_geisha, holo_unicorn, holo_de
     k = nid("scr")
     screen_keys(k, i)
     lay = hologram(make(), 400 + i * 10)
-    body.append(f'<g opacity="{1 if i == 0 else 0}" style="animation:{k} {CYC}s infinite linear">{image(glow_haze(hi, 440 + i))}'
+    body.append(f'<g opacity="{1 if i == 0 else 0}" style="animation:{k} {CYC}s infinite linear">{glow_haze(hi, 440 + i)}'
                 f'<g transform="scale({1 / CR:.5f})">{image(rgba(np.broadcast_to(np.array(hi, float), spill.shape + (3,)), spill * 235), up=1)}</g>'
                 f'<g transform="translate({HOLO_CX - HOLO_W / 2:g} {HOLO_CY - HOLO_H / 2:g}) scale({1 / HRES:.5f})">{image(lay, up=1)}</g></g>')
 # humo industrial que pasa por delante de la proyección
 body.append(fog_layer(38, 92, 61, (92, 106, 112), .28, 75))
 body.append(fog_layer(62, 104, 67, (70, 82, 88), .32, 48, rev=True))
 
-body.append(rect(PYR_C - 1, PYR_TOP - 13, 2, 1, "#d23a44", ' style="animation:red 2.2s infinite steps(1)"'))
+body.append(f'<g style="animation:red 2.2s infinite steps(1)"><circle cx="{PYR_C}" cy="{PYR_TOP - 13}" r="4" fill="url(#rg)" shape-rendering="auto"/>{rect(PYR_C - .4, PYR_TOP - 13.4, .8, .8, "#ec5a60")}</g>')
 body.append(flight(19, .68, 32, 4, False, .95))   # auto volador medio
 body.append(fog_layer(96, 128, 47, (62, 76, 86), .3, 60, rev=True))
 
