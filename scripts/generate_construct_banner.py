@@ -830,37 +830,6 @@ def vehicle_side(length, body, kind="sedan", res=S):
     return _finish(im, int(im.width / VS), int(im.height / VS))
 
 
-def vehicle_end(width, body, rear=False, res=S):
-    """Auto visto de frente (faros) o de atrás (luces rojas). Alto/ancho reales (~1.45 m / 1.8 m)."""
-    VSr = VS * res
-    Wp, Hp = width * VSr, width * .82 * VSr
-    im = Image.new("RGBA", (int(Wp), int(Hp)), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    P = lambda pts: [(x * Wp, y * Hp) for x, y in pts]
-    hi, mid, lo = _shade(body, 1.2), body, _shade(body, .72)
-    d.ellipse(P([(.0, .9), (1, 1.0)])[0] + P([(1, 1.0)])[0], fill=(0, 0, 0, 120))                        # sombra
-    for tx in (.06, .76):                                                                                  # cubiertas
-        d.rectangle(P([(tx, .78), (tx + .18, .99)])[0] + P([(tx + .18, .99)])[0], fill=(14, 14, 16))
-    d.polygon(P([(.16, .02), (.84, .02), (.95, .44), (.05, .44)]), fill=lo)                               # cabina
-    d.polygon(P([(.2, .07), (.8, .07), (.89, .41), (.11, .41)]), fill=(52, 66, 72) if not rear else (40, 50, 56))
-    d.line(P([(.3, .1), (.42, .38)]), fill=(140, 160, 160), width=VSr)                                      # reflejo
-    d.rounded_rectangle(P([(.01, .42), (.99, .86)])[0] + P([(.99, .86)])[0], radius=VSr * 2, fill=mid)    # carrocería
-    d.line(P([(.03, .46), (.97, .46)]), fill=hi, width=VSr)
-    d.rectangle(P([(-.03, .36), (.04, .44)])[0] + P([(.04, .44)])[0], fill=lo)                            # espejos
-    d.rectangle(P([(.96, .36), (1.03, .44)])[0] + P([(1.03, .44)])[0], fill=lo)
-    lamp = (220, 30, 40) if rear else (252, 246, 210)
-    d.rectangle(P([(.05, .52), (.24, .62)])[0] + P([(.24, .62)])[0], fill=lamp)                            # faros / luces
-    d.rectangle(P([(.76, .52), (.95, .62)])[0] + P([(.95, .62)])[0], fill=lamp)
-    if not rear:
-        d.rectangle(P([(.3, .52), (.7, .66)])[0] + P([(.7, .66)])[0], fill=(30, 34, 34))                  # parrilla
-        for gx in (.36, .44, .52, .6):
-            d.line(P([(gx, .54), (gx, .64)]), fill=(70, 74, 74), width=max(1, VSr // 2))
-    else:
-        d.rectangle(P([(.28, .5), (.72, .6)])[0] + P([(.72, .6)])[0], fill=lo)                            # baúl
-    d.rectangle(P([(.38, .7), (.62, .78)])[0] + P([(.62, .78)])[0], fill=(226, 226, 210))                  # patente
-    d.rectangle(P([(.0, .78), (1, .86)])[0] + P([(1, .86)])[0], fill=(40, 42, 44))                         # paragolpes
-    return _finish(im, int(Wp / VS), int(Hp / VS))
-
-
 VEH_COLS = [(150, 36, 40), (52, 72, 110), (196, 194, 184), (36, 40, 44), (80, 98, 72), (120, 120, 124), (96, 60, 44)]
 
 
@@ -1033,6 +1002,55 @@ def rabbit_art(w, h):
 _rb = blds[7]                                            # el cartel del conejo, dentro del marco de billboard()
 _ra = rabbit_art(int(round((_rb[1] - 9) * S)), 26 * S)
 near[sl(AVE_TOP - G_FLOOR - 4.6 - 26, AVE_TOP - G_FLOOR - 4.6), int(round((_rb[0] + 4.5) * S)):int(round((_rb[0] + 4.5) * S)) + _ra.shape[1], :3] = _ra
+
+def vehicle_end(width, body, rear=False, res=S, sign=False):
+    """Auto visto de frente (faros) o de atrás (luces rojas), con capó o baúl en escorzo. sign: cartel de taxi. Alto/ancho reales."""
+    K = max(4, int(round(96 / max(1, width * res))) + 3)
+    Wp, Hp = int(width * res) * K, int(width * .82 * res) * K
+    top = int(Hp * .13) // K * K if sign else 0            # aire para el cartel
+    im = Image.new("RGBA", (Wp, Hp + top), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    P = lambda pts: [(x * Wp, y * Hp + top) for x, y in pts]
+    poly = lambda pts, c: d.polygon(P(pts), fill=c)
+    box = lambda x0, y0, x1, y1, c: d.rectangle(P([(x0, y0)])[0] + P([(x1, y1)])[0], fill=c)
+    ln = lambda pts, c, w=.012: d.line(P(pts), fill=c, width=max(1, int(w * Wp)), joint="curve")
+    sm = lambda pts: _smooth(pts, 5)
+    c = lambda k, a=0: tuple(int(max(0, min(255, v * k + a))) for v in body[:3])
+    box(.08, .84, .92, .95, (8, 9, 10))
+    for x in (.05, .78):                                             # cubiertas
+        box(x, .76, x + .17, .995, (16, 17, 18)); box(x + .03, .78, x + .06, .99, (34, 36, 37))
+    poly(sm([(.2, .03), (.5, .0), (.8, .03), (.9, .3), (.96, .44), (.04, .44), (.1, .3)]), c(.8)); poly([(.23, .035), (.5, .012), (.77, .035), (.76, .06), (.24, .06)], c(1.4, 50))
+    g0, g1 = (.23, .09), (.12, .385)
+    for i in range(8):                                               # luneta o parabrisas, en bandas de cielo a penumbra
+        a_, b_ = i / 8, (i + 1) / 8; X = lambda t: g0[0] + (g1[0] - g0[0]) * t; Y = lambda t: g0[1] + (g1[1] - g0[1]) * t; q = 1 - a_
+        poly([(X(a_), Y(a_)), (1 - X(a_), Y(a_)), (1 - X(b_), Y(b_)), (X(b_), Y(b_))], (int(22 + 92 * q ** 1.7), int(28 + 106 * q ** 1.7), int(31 + 108 * q ** 1.7)))
+    for x in (.3, .57):                                              # butacas y ocupante
+        poly([(x, .385), (x + .02, .25), (x + .11, .25), (x + .13, .385)], (14, 17, 19))
+    hx = .635 if not rear else .36
+    d.ellipse(P([(hx - .045, .17)])[0] + P([(hx + .045, .29)])[0], fill=(15, 18, 20))
+    ln([(.3, .1), (.22, .37)], (150, 170, 170), .02); ln([(.36, .1), (.3, .37)], (112, 130, 131), .01)
+    poly(sm([(.03, .43), (.14, .395), (.86, .395), (.97, .43), (1.0, .56), (.99, .8), (.95, .88), (.05, .88), (.01, .8), (.0, .56)]), c(.92))
+    poly([(.13, .4), (.87, .4), (.93, .47), (.07, .47)], c(1.35, 34)); poly([(.07, .47), (.93, .47), (.95, .5), (.05, .5)], c(1.1, 8)); ln([(.32, .405), (.27, .48)], c(.7), .008); ln([(.68, .405), (.73, .48)], c(.7), .008)
+    for x in (-.0, .93):
+        box(x, .33, x + .07, .4, c(.6)); ln([(x, .335), (x + .07, .335)], c(1.4, 40), .01)
+    if not rear:
+        for a_, b_ in ((.045, .27), (.73, .955)):
+            box(a_, .515, b_, .63, (20, 22, 23)); box(a_ + .012, .53, b_ - .012, .615, (214, 218, 206)); box(a_ + .03, .54, b_ - .05, .57, (252, 252, 240))
+        box(.04, .53, .07, .615, (190, 116, 44)); box(.93, .53, .96, .615, (190, 116, 44))
+        box(.29, .515, .71, .635, (16, 18, 19)); ln([(.29, .515), (.71, .515)], (170, 176, 174), .012)
+        for x in np.arange(.325, .7, .05):
+            ln([(x, .53), (x, .63)], (92, 98, 98), .008)
+    else:
+        for a_, b_ in ((.035, .27), (.73, .965)):
+            box(a_, .51, b_, .635, (34, 12, 14)); box(a_ + .012, .522, b_ - .012, .575, (196, 34, 38)); box(a_ + .03, .53, b_ - .06, .545, (250, 130, 116)); box(a_ + .012, .585, b_ - .012, .605, (204, 198, 186)); box(a_ + .012, .612, b_ - .012, .628, (156, 26, 30))
+        box(.29, .52, .71, .64, c(.78)); ln([(.29, .52), (.71, .52)], c(1.3, 30), .012); d.ellipse(P([(.475, .535)])[0] + P([(.525, .59)])[0], fill=(176, 182, 178))
+    box(.02, .69, .98, .82, (34, 37, 38)); ln([(.02, .7), (.98, .7)], (138, 145, 143), .016); ln([(.03, .765), (.97, .765)], (14, 15, 16), .02)
+    box(.37, .68, .63, .775, (208, 206, 188)); ln([(.42, .727), (.58, .727)], (50, 60, 84), .028)
+    if rear:
+        box(.16, .86, .24, .9, (92, 96, 96))
+    if sign:
+        box(.34, -.02, .66, .025, (34, 34, 32)); poly([(.36, .0), (.38, -.115), (.62, -.115), (.64, .0)], (52, 50, 44)); poly([(.375, -.01), (.392, -.1), (.608, -.1), (.625, -.01)], (232, 220, 172))
+    return _finish(im, Wp // K, (Hp + top) // K)
+
 
 # ============================================================ locales a la calle
 # Cada local es un volumen: pilastras, zócalo, vidriera hundida con interior en perspectiva, entrada
@@ -2433,7 +2451,7 @@ x_turn = VPX + F * X_LANE / z_a                        # en coordenadas del tile
 scr_turn = (tile_g(T_TURN) + x_turn) % TW
 x_start = -40 + x_turn - scr_turn + NEAR_SPEED * (T_TURN - T_IN)
 side = vehicle_side(76, TURN_COL, "taxi").transpose(Image.FLIP_LEFT_RIGHT)
-rear = vehicle_end(24, TURN_COL, rear=True)
+rear = vehicle_end(24, TURN_COL, rear=True, res=HR, sign=True); rear.info = dict(res=HR)
 ka, kb = nid("turnA"), nid("turnB")
 css.append(f"@keyframes {ka}{{0%,{pct(T_IN):.3f}%{{transform:translate({x_start:.1f}px,{LANE_Y}px);opacity:0}}"
            f"{pct(T_IN) + .001:.3f}%{{opacity:1;transform:translate({x_start:.1f}px,{LANE_Y}px)}}"
