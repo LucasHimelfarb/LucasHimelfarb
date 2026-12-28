@@ -3963,8 +3963,28 @@ def parking_meter():
 
 # ============================================================ hidrante y mobiliario de nuestra vereda (capa propia)
 # Por delante de los autos y sus sombras, por detrás de la gente de la vereda (pies más abajo).
+def litter():
+    """Basura suelta contra el cordón: lata aplastada, vaso de café, botella en bolsa de papel y un diario doblado."""
+    a = Prop(4.6, 2.2, 61); a.paint([(.3, .5), (3.9, .3), (4.2, 1.1), (4, 1.9), (.4, 2), (.2, 1.2)], np.array([136, 36, 40.]) * np.interp(a.y, [.3, .7, 1.2, 2], [1.7, 1.2, .9, .5])[..., None])
+    a.poly([(1.6, .45), (2.1, .42), (1.8, 1.95), (1.4, 1.95)], (196, 192, 184)); a.ln([(2.8, .4), (2.6, 1.2), (3, 1.9)], (74, 20, 24), .16); a.ell(4, 1.1, .4, (150, 154, 152), .75); a.ell(4.05, 1.1, .2, (58, 60, 60), .4)
+    b = Prop(5.4, 3, 62); b.paint([(.5, .7), (4, .2), (4.3, 2.6), (.6, 2.3)], np.array([206, 202, 186.]) * np.interp(b.y, [.2, .9, 2.6], [1.12, .95, .55])[..., None]); b.poly([(1.5, .55), (3, .35), (3.1, 2.48), (1.6, 2.36)], (94, 66, 48))
+    b.ell(4.2, 1.4, .5, (232, 228, 214), 1.25); b.ell(4.25, 1.4, .32, (52, 40, 32), .95); b.poly([(4.7, 2.4), (5.3, 2.2), (5.2, 2.9), (4.4, 2.9)], (70, 48, 34))
+    c = Prop(4, 7.4, 63); c.paint([(.5, 2.4), (1.1, 1.7), (2.9, 1.6), (3.5, 2.5), (3.4, 7.2), (.6, 7.2)], np.array([142, 112, 76.]) * np.interp(c.x, [.5, 1, 1.6, 3.4], [.85, 1.35, 1.0, .55])[..., None])
+    for q in ([(1.2, 2), (1.5, 3.6), (1.1, 5)], [(2.6, 1.9), (2.3, 3.4), (2.9, 4.6)], [(1.6, 5), (2.4, 6), (2, 7)]):
+        c.ln(q, (86, 64, 42), .18)
+    c.cyl(1.55, .1, 2.45, 2.2, (48, 70, 52)); c.box(1.45, 0, 2.55, .6, (150, 140, 98))
+    e = Prop(9, 3, 64); e.poly([(.2, 1.7), (6.6, .3), (8.8, 1.6), (2.2, 2.9)], (120, 118, 108)); e.poly([(.3, 1.3), (6.5, .1), (8.6, 1.3), (2.2, 2.6)], (202, 198, 180)); e.poly([(1.5, 1.5), (6.2, .55), (6.8, .9), (2.1, 1.9)], (58, 58, 56))
+    for q in (0, .4):
+        e.ln([(2.5 + q, 2.1 + q * .5), (7.2 + q, 1.15 + q * .5)], (134, 132, 122), .16)
+    for p, w in ((a, .3), (b, .2), (c, .2), (e, .3)):
+        p.wear(w, (70, 58, 46), .1)
+    return [p.done(40) for p in (a, b, c, e)]
+
+
+can, cup, bottle, paper = litter()
 meter = parking_meter()
-curb_props = [(mailbox(), 74), (news_box((104, 40, 40), "METRO", 33), 91), (news_box((58, 78, 70), "POST", 35), 102.5), (litter_basket(), 117), (meter, 50), (meter, 554), (meter, 586)]
+curb_props = [(mailbox(), 74), (news_box((104, 40, 40), "METRO", 33), 91), (news_box((58, 78, 70), "POST", 35), 102.5), (litter_basket(), 117), (meter, 50), (meter, 554), (meter, 586),
+              (can, 38), (bottle, 110), (cup, 446), (paper, 540), (can, 577), (cup, 628)]
 curb_svg = "".join(f'<ellipse cx="{x + lw(im) / 2 + 1:.1f}" cy="{HB - .3}" rx="{lw(im) * .55:.1f}" ry="1" fill="#05080a" opacity=".4"/>{image(im, x, HB - lh(im))}' for im, x in curb_props)
 hyd_svg = (f'<g style="{WALK_VIS}">{curb_svg}{image(hyd, HX, HB - lh(hyd))}</g>'
            f'<g opacity="0" style="{FRZ_VIS}">{image(frozen(hyd), HX, HB - lh(hyd))}</g>')
