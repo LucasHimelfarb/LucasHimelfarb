@@ -512,12 +512,50 @@ def shot_fall():
     return s + frames(11, 13, pmap(ghost, range(17))) + "</g>"
 
 
+# ============================================================ toma 3: el único testigo (cameo)
+def shot_witness():
+    C = city(31, (-500, 500), (24, 900), lambda x, y: 70 + min(130, y * .5)); bg = shade(camera((4, -8, 122), .22, -.12, 210), C); s = photo(bg)
+    view = np.array([(1, 0, 0), (0, .1, .995), (0, -.995, .1)]); px = 176
+    def passing(i):
+        t = i / 15; p = falling(t * .8); up = unit((-.62, 0, -.78)); p["up"], p["fwd"] = up, unit((-.78, 0, .62)); c, a, N, _ = sprite(skeleton(p), view, (2.1, 2.1), px, None, 40); h, w = a.shape; cx, cy = 208 + 9 * t, -44 + 218 * t; x, y = round((cx - w / R / 2) * R), round((cy - h / R / 2) * R)
+        c, a = camo(c, a, N, bg, x, y, 1., 5, 1.25); return image(rgba(posterize(c, 44, 3), a * 255), x / R, y / R)
+    s += frames(14.2, 15.8, pmap(passing, range(16)))
+    # interior a oscuras: marco, alféizar, taza y lámpara
+    k = R * 2; im = Image.new("RGBA", (W * k, H * k)); d = ImageDraw.Draw(im); B = lambda a, b, c, e, f: d.rectangle([a * k, b * k, c * k - 1, e * k - 1], fill=f)
+    B(0, 0, 96, 128, (13, 19, 22)); B(96, 0, 101, 128, (26, 36, 39)); B(100.4, 0, 101, 112, (96, 128, 122)); B(236, 0, 240, 112, (17, 24, 27)); B(236, 0, 236.6, 112, (78, 106, 102)); B(100, 0, 320, 9, (12, 17, 20)); B(312, 0, 320, 128, (14, 20, 23)); B(101, 9, 312, 9.7, (60, 82, 80))
+    B(96, 109, 320, 128, (20, 28, 31)); B(96, 108.4, 320, 110.4, (70, 94, 90)); B(96, 110.4, 320, 111.2, (8, 12, 14))
+    for i in range(12):                                         # persiana recogida
+        B(101, 9.7 + i * .9, 312, 10.2 + i * .9, (44, 60, 60) if i % 2 else (22, 31, 33))
+    B(270, 99, 279, 108.6, (52, 66, 66)); B(270, 99, 271.4, 108.6, (124, 158, 146)); B(270, 99, 279, 99.8, (150, 184, 170)); d.arc([277 * k, 101 * k, 283 * k, 106 * k], -90, 90, fill=(60, 78, 76), width=8)
+    for q in range(5):
+        B(286 + q * .7, 107.2 - q * 1.5, 306 - q * .9, 108.5 - q * 1.5, [(46, 58, 60), (92, 104, 96), (38, 50, 54), (74, 60, 52), (58, 72, 72)][q])
+    L = np.asarray(im.resize((W * R, H * R), Image.BOX), float); n = fbm(W * R, H * R, 97, base=20)[..., None]; s += image(rgba(posterize(L[..., :3] * (.8 + .4 * n), 40), (L[..., 3] > 128) * 255))
+    css.append("@keyframes st{0%{transform:translate(0,0);opacity:0}25%{opacity:.34}100%{transform:translate(3px,-17px);opacity:0}}")
+    for i in range(4):
+        s += f'<path d="M{273 + i % 2 * 2} 98q-2 -3 0 -6t0 -6" fill="none" stroke="#bfe0d4" stroke-width=".8" style="animation:st 3.2s {-i * .8}s infinite linear"/>'
+    # el avatar, espejado: mira hacia el ventanal
+    cut = Image.open(ROOT / "assets" / "avatar-cutout.png").convert("RGBA"); cut = cut.crop(cut.getchannel("A").getbbox()).transpose(Image.Transpose.FLIP_LEFT_RIGHT); ch = 108 * R; cw = round(cut.width * ch / cut.height); sm = np.asarray(cut.resize((cw, ch), Image.LANCZOS), float); al = sm[..., 3] > 120; rgb = sm[..., :3]; lum = rgb @ np.array([.3, .59, .11]) / 255; yy, xx = np.mgrid[0:ch, 0:cw]
+    kx = xx / cw; key = np.clip(.3 + .85 * kx - np.clip((yy / R - 66) / 60, 0, 1) * .4, .16, 1.1); v = np.clip(lum * key, 0, 1); stops = [(0, (6, 10, 12)), (.18, (18, 28, 32)), (.38, (50, 62, 62)), (.6, (118, 116, 100)), (.85, (196, 184, 154)), (1, (226, 218, 188))]; g = np.stack([np.interp(v, [p for p, _ in stops], [c[i] for _, c in stops]) for i in range(3)], -1); g = lerp(g, rgb * key[..., None], .16)
+    soft = blur(lum, 5); rim = np.zeros((ch, cw))
+    for q in range(1, 17):
+        gap = np.zeros((ch, cw), bool); gap[:, :-q] = ~al[:, q:]; rim = np.maximum(rim, gap * (1 - (q - 1) / 16) ** 1.6)
+    rim *= np.clip(.62 + (lum - soft) * 5, .2, 1.15) * (yy / R < 92) * np.clip(kx * 1.5, 0, 1); g = g + (rim[..., None] * np.array([96, 170, 150])); ax_, ay = -1, 14.5; s += image(rgba(posterize(g, 80), al * 255), ax_, ay)
+    # en los cristales, la ciudad; y por un instante, algo que cae
+    f = ch / 460; Lp = [[(287 - x, y) for x, y in p] for p in ([(84, 184), (89, 178), (130, 172.5), (136, 177), (140, 210), (136, 220), (108, 225), (96, 222), (87, 208)], [(46, 190), (61, 190), (70.5, 195), (74, 211), (65.5, 227), (56, 220), (48, 204)])]
+    m = Image.new("L", (cw, ch)); dm = ImageDraw.Draw(m); [dm.polygon([(x * f, y * f) for x, y in p], fill=255) for p in Lp]; m = np.asarray(m) > 128; ref = np.zeros((ch, cw, 3)); small = np.asarray(Image.fromarray(np.clip(bg, 0, 255).astype(np.uint8)).transpose(Image.Transpose.FLIP_LEFT_RIGHT).crop((300, 60, 980, 460)).resize((round(68 * f * 1.5), round(58 * f * 1.1))), float); y0 = int(170 * f)
+    for x0 in (146, 208):
+        xi = int(x0 * f); hh_, ww_ = min(small.shape[0], ch - y0), min(small.shape[1], cw - xi); ref[y0:y0 + hh_, xi:xi + ww_] = small[:hh_, :ww_]
+    s += image(rgba(posterize(ref * 1.35, 40), m * 150), ax_, ay); defs.append('<clipPath id="gl">' + "".join('<polygon points="' + " ".join(f"{ax_ + x * f / R:.2f},{ay + y * f / R:.2f}" for x, y in p) + '"/>' for p in Lp) + "</clipPath>")
+    a, b = 14.35 / T * 100, 15.5 / T * 100; css.append(f"@keyframes gz{{0%,{a:.2f}%{{transform:translateY(-16px)}}{b:.2f}%,100%{{transform:translateY(20px)}}}}"); gx, gy = ax_ + 180 * f / R, ay + 200 * f / R
+    return s + f'<g clip-path="url(#gl)"><g style="animation:gz {T}s infinite linear"><ellipse cx="{gx:.1f}" cy="{gy:.1f}" rx="1" ry="4" fill="#c8ffe6" opacity=".5"/><ellipse cx="{gx + 12:.1f}" cy="{gy + 1:.1f}" rx=".7" ry="3.4" fill="#c8ffe6" opacity=".45"/></g></g>'
+
+
 # ============================================================ montaje
 css.append("@keyframes bk{0%,45%{opacity:.9}50%,100%{opacity:.08}}")
 for gid, c, op in (("red", "#ff4038", .9), ("cg", "#1f9a5c", .28)):
     defs.append(f'<radialGradient id="{gid}"><stop offset="0" stop-color="{c}" stop-opacity="{op}"/><stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>')
 defs.append('<radialGradient id="vig" cx=".5" cy=".5" r=".75"><stop offset=".5" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".6"/></radialGradient>')
-SHOTS = ((0, 8, shot_ledge), (8, 13, shot_fall))
+SHOTS = ((0, 8, shot_ledge), (8, 13, shot_fall), (13, 17.5, shot_witness))
 for t0, t1, make in SHOTS:
     body.append(during(t0, t1, make()))
 body.append(f'<rect width="{W}" height="{H}" fill="url(#vig)"/>')
