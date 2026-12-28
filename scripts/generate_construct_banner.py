@@ -110,9 +110,46 @@ def _png_bytes(im, **kw):
     return buf.getvalue()
 
 
+# ------------------------------------------------ gradación de color
+# Día nublado y verdoso, como la película: todo raster pasa por acá al incrustarse. Modos:
+#   scene: la ciudad (desaturada y oscura) | hero: protagonistas (suave, conserva la piel)
+#   red: la mujer del vestido, único color fuerte de la escena | keep: sin tocar (lluvia de código)
+GRADE = "scene"
+
+
+def grade(rgb, mode):
+    """rgb: array (..., 3) 0..255."""
+    c = np.asarray(rgb, float) / 255
+    if mode == "keep":
+        return c * 255
+    r, g, b = c[..., 0], c[..., 1], c[..., 2]
+    lum = (c @ np.array([.3, .59, .11]))[..., None]
+    if mode == "scene":
+        green = np.clip((g - np.maximum(r, b)) * 4, 0, 1)[..., None]
+        blue = np.clip((b - np.maximum(r, g)) * 4, 0, 1)[..., None]
+        keep, gamma, gain, tone = .74 - .2 * green - .14 * blue, 1.22, .86, .4
+    elif mode == "hero":
+        keep, gamma, gain, tone = .74, 1.12, .95, .25
+    else:
+        keep, gamma, gain, tone = .92, 1.12, .95, .12
+    out = lum + (c - lum) * keep
+    out = np.clip(out, 0, 1) ** gamma * gain
+    l2 = np.clip(lum ** gamma * gain, 0, 1)
+    tint = np.array([.035, .058, .055]) * (1 - l2) + np.array([.90, .985, .89]) * l2   # sombras petróleo, luces verdosas
+    return np.clip(out * (1 - tone) + tint * tone, 0, 1) * 255
+
+
+def graded(im):
+    a = np.asarray(im.convert("RGBA")).copy()
+    a[..., :3] = np.round(grade(a[..., :3], GRADE))
+    out = Image.fromarray(a, "RGBA")
+    return out if im.mode == "RGBA" else out.convert("RGB")
+
+
 def png_uri(im):
     """PNG embebido: prueba indexado (exacto si entra en 255 colores) y RGBA, y se queda con el más liviano.
     Con alfa parcial (brillos de la lluvia de código) el indexado lleva alfa por color."""
+    im = graded(im)
     cands = [_png_bytes(im)]
     p = to_palette(im)
     if p.mode == "P":
@@ -2696,7 +2733,9 @@ css.append(f"@keyframes wred{{0%,{pct(APPEAR) - .001:.3f}%{{opacity:0}}{pct(APPE
            f"{pct(TURN):.3f}%,100%{{opacity:0}}}}")
 css.append(f"@keyframes wagt{{0%,{pct(TURN) - .001:.3f}%{{opacity:0}}{pct(TURN):.3f}%{{opacity:1}}{pct(TURN + .1):.3f}%{{opacity:.2}}"
            f"{pct(TURN + .2):.3f}%{{opacity:1}}{pct(TURN + .3):.3f}%{{opacity:.4}}{pct(TURN + .4):.3f}%,99.9%{{opacity:1}}100%{{opacity:0}}}}")
+GRADE = "red"
 w_red = f'<g opacity="0" style="animation:wred {T}s infinite linear">{sprite_group(wred, 0, -WH, step=cyc_w, flip=True)}</g>'
+GRADE = "scene"
 w_agt = (f'<g opacity="0" style="animation:wagt {T}s infinite linear">'
          f'{sprite_group(wagt, 0, -WH, step=cyc_w, freeze_img=frozen(wagt[0]), flip=True)}</g>')
 WV, WX0 = 47, -10                                   # más rápida que la cámara; pasa junto a Lucas ~17.6 s
@@ -3020,6 +3059,7 @@ def rain_strip(glyphs):
     return Image.fromarray(np.clip(a_, 0, 255).astype(np.uint8), "RGBA")
 
 
+GRADE = "keep"
 rain2 = []
 for cx_ in range(-12, W + 12, 5):
     n = rrng.randint(9, 18)
@@ -3045,6 +3085,7 @@ for cx_ in range(-12, W + 12, 5):
                  f'{image(strip, cx_ - .17 - GPAD / S, -.3 - GPAD / S)}</g>')
 body.append(f'<g opacity="0" style="animation:rainvis {T}s infinite linear">{"".join(rain2)}</g>')
 
+GRADE = "hero"
 HERO_START = len(body)
 body.append(f'<ellipse cx="{fnum(CLX + lw(cl[0]) / 2)}" cy="{FEET}" rx="8" ry="1.6" fill="#000" opacity=".22"/>')
 _steps = np.linspace(ARMS0, ARMS1, len(cl_back) + 1)
@@ -3101,8 +3142,8 @@ body = [f'<g transform="translate({W / 2} {HORIZON - CAM_DY}) scale({ZOOM}) tran
 
 # ============================================================ viñeta, franjas y tinte verde
 defs.append('<radialGradient id="vig" cx=".5" cy=".5" r=".75"><stop offset=".55" stop-color="#000" stop-opacity="0"/>'
-            '<stop offset="1" stop-color="#000" stop-opacity=".55"/></radialGradient>')
-body.append(rect(0, 0, W, H, "#2a6a3a", ' opacity=".10"'))
+            '<stop offset="1" stop-color="#000" stop-opacity=".68"/></radialGradient>')
+body.append(rect(0, 0, W, H, "#1e4a36", ' opacity=".08"'))
 body.append(rect(0, 0, W, H, "url(#vig)"))
 body.append(rect(0, 0, W, 6, "#000") + rect(0, H - 6, W, 6, "#000"))
 
