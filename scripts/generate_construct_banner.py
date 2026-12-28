@@ -1692,107 +1692,95 @@ for _ in range(3):                                                      # (consu
 
 # ---------- vegetación
 TREE_PAL = [(168, 184, 104), (130, 154, 80), (98, 126, 66), (70, 98, 58), (46, 70, 52), (28, 44, 40)]
-BARK = [(142, 132, 114), (108, 98, 84), (74, 68, 60), (46, 42, 40)]
 
 
-def street_tree(height, seed, young=True, parts=False, res=S):
-    """Árbol de vereda en pixel art (estilo de referencia): copa hecha de masas de follaje con bandas de
-    sombreado planas (lima arriba, verde azulado casi negro abajo) y bordes dentados de hojas; tronco
-    marrón rojizo retorcido que se abre en ramas entre las masas. Dibujado a resolución final
-    (height en píxeles lógicos, el raster sale a `res` x)."""
-    rt = random.Random(seed)
-    Ht = int(height * res)
-    Wt = int(Ht * .72) | 1
-    cxt = Wt / 2
+def street_tree(height, seed, parts=False, y_min=0.0):
+    """Plátano de vereda, a HR x. Copa de matas hechas hoja por hoja, con luz de arriba a la izquierda; tronco con volumen
+    y la corteza en placas claras y oscuras de la especie. y_min: lo que queda más arriba (unidades) sale del cuadro y se omite."""
+    rt = random.Random(seed); Ht = int(height * HR); Wt = int(Ht * .72) | 1; cxt = Wt / 2
     mir = -1 if rt.random() < .5 else 1
     jit = lambda v, a=.02: v + rt.uniform(-a, a)
-    # masas de follaje: (cx, cy, rx, ry) en fracciones de la altura; capa 0 = atrás
-    back = [(0, .27, .25, .19), (-.13, .44, .2, .14), (.13, .45, .2, .14)]
-    # copa llena de plátano: muchas matas chicas repartidas en un óvalo, de arriba hacia abajo
+    back = [(0, .27, .25, .19), (-.13, .44, .2, .14), (.13, .45, .2, .14)]                # (cx, cy, rx, ry) en fracciones de la altura
     front = []
-    for row, (cy0, half, n_) in enumerate(((.1, .07, 2), (.19, .15, 3), (.3, .21, 4), (.41, .25, 5), (.52, .25, 5), (.61, .2, 4))):
+    for cy0, half, n_ in ((.1, .07, 2), (.19, .15, 3), (.3, .21, 4), (.41, .25, 5), (.52, .25, 5), (.61, .2, 4)):
         for j_ in range(n_):
             fx = (-half + 2 * half * j_ / (n_ - 1)) + rt.uniform(-.025, .025)
             front.append((fx, cy0 + rt.uniform(-.025, .025), rt.uniform(.065, .1), rt.uniform(.05, .072)))
-    CY, CR = .7, .82                                          # la copa ocupa la parte de arriba: tronco libre largo
-    def place(lst):
-        return [(cxt + mir * jit(x) * CR * Ht, jit(y) * CY * Ht, jit(rx, .015) * CR * Ht, jit(ry, .012) * CY * Ht)
-                for x, y, rx, ry in lst]
+    CY, CR = .7, .82                                                                      # tronco libre largo
+    place = lambda lst: [(cxt + mir * jit(x) * CR * Ht, jit(y) * CY * Ht, jit(rx, .015) * CR * Ht, jit(ry, .012) * CY * Ht) for x, y, rx, ry in lst]
     back, front = place(back), place(front)
-    yy_, xx_ = np.mgrid[0:Ht, 0:Wt].astype(float)
-    nrg = np.random.default_rng(seed)
-    # ruido de hojas: grumos de ~1 píxel lógico más un grano fino (hojitas sueltas a S x)
-    coarse = nrg.random((Ht // res + 2, Wt // res + 2))
-    nz = np.repeat(np.repeat(coarse, res, 0), res, 1)[:Ht, :Wt] * .62 + nrg.random((Ht, Wt)) * .38
+    ramp = [tuple(int(v) for v in np.array([np.interp(q, range(6), [c[i] for c in TREE_PAL[::-1]]) for i in range(3)])) for q in np.linspace(0, 5, 10)]
+    lit = []
 
-    def render(clumps, darker=0.0):
-        rgba = np.zeros((Ht, Wt, 4))
+    def leaf(d, x, y, s, a, c):
+        ca, sa = np.cos(a), np.sin(a)
+        d.polygon([(x + s * (u * ca - v * sa), y + s * (u * sa + v * ca)) for u, v in ((-1, 0), (-.2, -.52), (.35, -.4), (1, 0), (.3, .46), (-.3, .42))], fill=c)
+
+    def foliage(clumps, darker=0.0, dens=1.0):
+        im = Image.new("RGBA", (Wt, Ht), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
         for cx_, cy_, rx_, ry_ in clumps:
-            dx_, dy_ = (xx_ + .5 - cx_) / rx_, (yy_ + .5 - cy_) / ry_
-            dd = dx_ ** 2 + dy_ ** 2
-            edge = 1 + (nz - .5) * .95 + .1 * np.sin(np.arctan2(dy_, dx_) * 5 + cx_)   # borde dentado de hojas
-            m = dd < edge
-            crown = (cy_ / Ht - .24) * .9 + (cx_ - cxt) / Wt * .5                        # volumen de la copa entera
-            sh = dy_ * .5 - dx_ * .18 + crown + (nz - .5) * .95 + darker               # luz arriba a la izquierda
-            band = np.digitize(sh, [-.55, -.18, .18, .52, .85])
-            col = np.array(TREE_PAL)[band]
-            col = np.where(((dd > edge - .16) & (dy_ > .35))[..., None], TREE_PAL[5], col)   # contorno oscuro abajo
-            rgba[m, :3] = col[m]
-            rgba[m, 3] = 255
-        return rgba
+            crown = (cy_ / Ht - .24) * .9 + (cx_ - cxt) / Wt * .5                         # volumen de la copa entera
+            if cy_ + ry_ * 1.3 < y_min * HR:
+                continue
+            ring = [(cx_ + rx_ * q * np.cos(a), cy_ + ry_ * q * np.sin(a)) for a in np.linspace(0, 2 * np.pi, 44) for q in [rt.uniform(.86, 1.04)]]
+            d.polygon(ring, fill=ramp[1 if not darker else 0])
+            ls = []
+            for _ in range(int(rx_ * ry_ * np.pi / (HR * HR * .3) * dens)):
+                a, q = rt.uniform(0, 2 * np.pi), rt.random() ** .5 * 1.1
+                dx, dy = q * np.cos(a), q * np.sin(a)
+                sh = dy * .55 - dx * .2 + crown + rt.gauss(0, .2) + darker + max(0, q - .85) * (1.2 if dy > 0 else -.3)
+                ls.append((sh, cx_ + dx * rx_, cy_ + dy * ry_))
+            for sh, x, y in sorted(ls, reverse=True):                                     # de la sombra a la luz
+                i = int(np.clip(np.interp(sh, [-.75, 1.0], [9.4, 0]), 0, 9)); s = HR * rt.uniform(.5, .82); a = rt.uniform(-.5, 1.1) + (np.pi if rt.random() < .5 else 0)
+                leaf(d, x, y, s, a, ramp[i])
+                if 5 <= i <= 7 and not darker:
+                    lit.append((x, y, s, a))
+        out = np.asarray(im).copy(); out[:int(max(0, y_min) * HR)] = 0
+        im = Image.fromarray(out, "RGBA"); im.info = dict(res=HR)
+        return im
 
-    # tronco retorcido con ramas
-    tr = np.zeros((Ht, Wt, 4))
-    timg = Image.new("RGBA", (Wt, Ht), (0, 0, 0, 0)); td = ImageDraw.Draw(timg)
-    base_x = cxt + mir * rt.uniform(-.02, .02) * Ht
-    path = [(base_x, Ht - 1), (base_x + mir * .025 * Ht, .82 * Ht), (base_x - mir * .015 * Ht, .64 * Ht),
-            (cxt + mir * .015 * Ht, .44 * Ht)]
-    wid = [.07 * Ht, .058 * Ht, .05 * Ht, .044 * Ht]
-    for (p0, p1), (w0, w1) in zip(zip(path, path[1:]), zip(wid, wid[1:])):
-        limb(td, p0, p1, w0, w1, BARK[1])
+    # tronco: eje curvo, base que se abre en raíces, ramas que se meten en la copa
+    K = 3; ti = Image.new("L", (Wt * K, Ht * K), 0); td = ImageDraw.Draw(ti)
+    bx = cxt + mir * rt.uniform(-.02, .02) * Ht
+    py = np.array([1.0, .82, .64, .44]) * Ht; px = np.array([bx, bx + mir * .022 * Ht, bx - mir * .012 * Ht, cxt + mir * .015 * Ht]); co = np.polyfit(py / Ht, px, 3)
+    ys = np.linspace(.44, 1, 90) * Ht; xc = np.polyval(co, ys / Ht); w = np.interp(ys / Ht, [.44, .64, .82, .93, .975, 1], [.04, .046, .054, .062, .078, .106]) * Ht / 2
+    wob = np.random.default_rng(seed + 5).normal(0, .0012 * Ht, (2, 90)); td.polygon([((x - a + q) * K, y * K) for x, y, a, q in zip(xc, ys, w, wob[0])] + [((x + a + q) * K, y * K) for x, y, a, q in list(zip(xc, ys, w, wob[1]))[::-1]], fill=255)
     for ex, ey, w0 in ((-.14, .42, .034), (.14, .43, .03), (.02, .3, .034), (-.07, .22, .024), (.08, .23, .022)):
-        limb(td, path[-1], (cxt + mir * ex * .82 * Ht, ey * Ht), w0 * Ht, w0 * .45 * Ht, BARK[1])
-    td.polygon([(base_x - .055 * Ht, Ht - 1), (base_x + .055 * Ht, Ht - 1), (base_x + .035 * Ht, Ht - .04 * Ht),
-                (base_x - .035 * Ht, Ht - .04 * Ht)], fill=BARK[1])                      # raíces
-    ta = np.asarray(timg, dtype=float)
-    tm = ta[..., 3] > 0
-    ew = max(1, round(res * .67))                                                     # ancho de los cantos
-    lit_e = tm & ~np.roll(tm, ew + 1, 1)                                             # franja junto al borde izquierdo
-    sh_e = tm & ~np.roll(tm, -(ew + 1), 1)                                             # franja junto al borde derecho
-    edge_l = tm & ~np.roll(tm, 1, 1)
-    tr[tm, :3] = BARK[1]
-    tr[lit_e & ~edge_l, :3] = BARK[0]                                                  # canto iluminado
-    tr[edge_l, :3] = BARK[2]                                                           # contorno
-    tr[sh_e, :3] = BARK[2]                                                             # lado en sombra
-    bark_n = np.repeat(np.repeat(coarse, res, 0), res, 1)[:Ht, :Wt]
-    streak = tm & (bark_n < .18) & ((xx_ + yy_ * .15) % (res * 1.6) < res)              # vetas de la corteza
-    tr[streak, :3] = BARK[2]
-    tr[tm & (nz > .93), :3] = BARK[3]
-    tr[tm, 3] = 255
-    back_l = render(back, darker=.45)                                                    # masas de atrás, más oscuras
-    front_l = render(front)
-    to_im = lambda a_: Image.fromarray(a_.astype(np.uint8), "RGBA")
-    if parts:
-        flick, flick2 = np.zeros((Ht, Wt, 4)), np.zeros((Ht, Wt, 4))
-        lit = (front_l[..., 3] > 0) & np.isin(front_l[..., 1], [TREE_PAL[1][1], TREE_PAL[2][1]])
-        ys_, xs_ = np.nonzero(lit)
-        for fl_ in (flick, flick2):                                                      # hojas que se dan vuelta
-            sel = rt.sample(range(len(ys_)), min(len(ys_), Ht // 2))
-            for dy_ in range(max(1, res // 2) + 1):                                     # hojitas de ~2/3 de píxel lógico
-                for dx_ in range(max(1, res // 2) + 1):
-                    yq, xq = np.minimum(ys_[sel] + dy_, Ht - 1), np.minimum(xs_[sel] + dx_, Wt - 1)
-                    ok_ = front_l[yq, xq, 3] > 0
-                    fl_[yq[ok_], xq[ok_], :3] = TREE_PAL[0]
-                    fl_[yq[ok_], xq[ok_], 3] = 255
-        crown = back_l.copy()
-        trunk = tr
-        # el tronco va entre las masas de atrás y las de adelante; para que la copa se mezca entera,
-        # se devuelven tronco, copa de atrás y copa de adelante por separado
-        return to_im(trunk), (to_im(back_l), to_im(front_l)), to_im(flick), to_im(flick2), (path[-1][0], path[-1][1])
-    out = back_l.copy()
-    m_ = tr[..., 3] > 0; out[m_] = tr[m_]
-    m_ = front_l[..., 3] > 0; out[m_] = front_l[m_]
-    return to_im(out)
+        a, b = (px[3] * K, (py[3] + .02 * Ht) * K), ((cxt + mir * ex * .82 * Ht) * K, ey * Ht * K); mid = ((a[0] * .45 + b[0] * .55 + ex * 40 * K * mir), a[1] * .5 + b[1] * .5)
+        limb(td, a, mid, w0 * Ht * K, w0 * .75 * Ht * K, 255); limb(td, mid, b, w0 * .75 * Ht * K, w0 * .4 * Ht * K, 255)
+    m = np.asarray(ti.resize((Wt, Ht), Image.BOX)) > 127
+    u = np.zeros((Ht, Wt)); span = np.zeros((Ht, Wt))
+    for y in range(Ht):                                                                   # posición dentro de cada tramo macizo: cilindro
+        e = np.flatnonzero(np.diff(np.r_[0, m[y].astype(int), 0]))
+        for a, b in zip(e[::2], e[1::2]):
+            u[y, a:b] = (np.arange(b - a) + .5) / (b - a); span[y, a:b] = b - a
+    yy, xx = np.mgrid[0:Ht, 0:Wt]; q = lambda cx, cy, s: ground_noise((Ht, Wt), cx * HR, max(1, round(cy * HR)), seed * 10 + s)
+    f1, f2, fine = q(1.5, 3.2, 1), q(.9, 1.7, 2), q(.3, .5, 3); fld = f1 * .62 + f2 * .38
+    tone = np.array([(74, 70, 58), (104, 98, 82), (134, 126, 104), (164, 158, 130)], float)[np.digitize(fld, [.36, .5, .66])]
+    plate = np.zeros((Ht, Wt), bool); dig = np.digitize(fld, [.36, .5, .66]); plate[1:] |= dig[1:] != dig[:-1]; plate[:, 1:] |= dig[:, 1:] != dig[:, :-1]
+    light = np.interp(u, [0, .06, .2, .36, .62, .86, .95, 1], [.62, 1.0, 1.34, 1.16, .82, .5, .46, .58]) * (.9 + .2 * fine)
+    light = light * np.interp(yy / Ht, [.4, .47, .56, .9, 1], [.42, .55, 1, .98, .7])      # sombra de la copa arriba, humedad abajo
+    rgb = tone * light[..., None]; rgb[plate] *= .7
+    for s in (.24, .47, .7):                                                              # pliegues entre raíces
+        r_ = np.abs(u - s - .05 * np.sin(yy / Ht * 60 + s * 9)) * span < np.interp(yy / Ht, [.9, 1], [0, HR * .34]); rgb[r_ & m] *= .55
+    kx, ky = np.polyval(co, .72) + mir * .006 * Ht, .72 * Ht; kr = np.hypot((xx - kx) / (.011 * Ht), (yy - ky) / (.016 * Ht))      # nudo de una rama podada
+    rgb[(kr < 1.35) & m] *= 1.18; rgb[(kr < 1) & m] *= .62; rgb[(kr < .55) & m] *= .6
+    al = m & (yy >= y_min * HR); out = np.zeros((Ht, Wt, 4), np.uint8); out[..., :3] = posterize(np.clip(np.where(m[..., None], rgb, rgb[m].mean(0)), 0, 255), 40, 4); out[..., 3] = al * 255
+    trunk = Image.fromarray(out, "RGBA"); trunk.info = dict(res=HR)
+    bk, fr = foliage(back, .5, .7), foliage(front)
+    if parts:                                                                             # hojas que se dan vuelta, por separado
+        fl = []
+        for _ in range(2):
+            im = Image.new("RGBA", (Wt, Ht), (0, 0, 0, 0)); d = ImageDraw.Draw(im); vis = [t for t in lit if t[1] > (y_min + 1) * HR]
+            for x, y, s, a in rt.sample(vis, min(len(vis), 130)):
+                leaf(d, x, y, s, a + .6, ramp[9])
+            q_ = np.asarray(im).copy(); q_[np.asarray(fr)[..., 3] == 0] = 0; im = Image.fromarray(q_, "RGBA"); im.info = dict(res=HR); fl.append(im)
+        return trunk, (bk, fr), fl[0], fl[1], (px[3], py[3])
+    a = np.asarray(bk).copy()
+    for lay in (trunk, fr):
+        l_ = np.asarray(lay); k_ = l_[..., 3] > 0; a[k_] = l_[k_]
+    im = Image.fromarray(a, "RGBA"); im.info = dict(res=HR)
+    return im
 
 
 def planter(width, seed, res=S):
@@ -1821,9 +1809,6 @@ def bake(im, x0, base_y):
 
 
 FAR_TREE_H = 66                                              # ~5 m a la distancia de la vereda de enfrente
-for i_, tx_ in enumerate((330, 402, 581)):                # entre local y local, para no tapar los carteles
-    t_im = street_tree(FAR_TREE_H, 50 + i_)
-    bake(t_im, tx_ - lw(t_im) / 2, AVE_TOP + 2)
 for bi_ in (0, 5):                                           # macetones a los lados de las entradas monumentales
     bx_, bw_ = blds[bi_][0], blds[bi_][1]
     for side_ in (-1, 1):
@@ -2764,6 +2749,11 @@ far_props = []                                           # (sprite, x, y) en el 
 
 def both_tiles(svg):
     return "".join(f'<g transform="translate({off} 0)">{svg}</g>' for off in (0, -TW))
+
+
+for tx_, seed_ in ((330, 50), (402, 51), (581, 52)):       # plátanos entre local y local, para no tapar los carteles
+    t_im = street_tree(FAR_TREE_H, seed_, y_min=5)
+    far_props.append((t_im, tx_ - lw(t_im) / 2, FAR_BASE + .2 - lh(t_im)))
 
 
 def bishop_lamp(arm):
@@ -3879,10 +3869,10 @@ css.append("@keyframes sway{0%,100%{transform:rotate(-.9deg)}50%{transform:rotat
            "@keyframes flA{0%,49.9%{opacity:1}50%,100%{opacity:0}}@keyframes flB{0%,49.9%{opacity:0}50%,100%{opacity:1}}")
 trees_svg = ""
 for i_, tx_ in enumerate(OUR_TREES):
-    trunk_i, (cb_i, cf_i), fl1, fl2, (px_c, py_c) = street_tree(OUR_TREE_H, 90 + i_, parts=True)
+    trunk_i, (cb_i, cf_i), fl1, fl2, (px_c, py_c) = street_tree(OUR_TREE_H, 90 + i_, parts=True, y_min=28)
     pit_b, pit_f = tree_pit_sprites(300 + i_)
     x0_t, y0_t = tx_ - lw(trunk_i) / 2, (PIT_FAR + PIT_NEAR) / 2 + .4 - lh(trunk_i)   # el tronco nace en el medio del cantero
-    ox_, oy_ = x0_t + px_c / S, y0_t + py_c / S             # pivote: donde el tronco se abre en ramas
+    ox_, oy_ = x0_t + px_c / HR, y0_t + py_c / HR             # pivote: donde el tronco se abre en ramas
     sw_d, sw_dl = 4.2 + i_ * .7, -i_ * 1.3
     swing = f'transform-origin:{ox_:.1f}px {oy_:.1f}px;animation:sway {sw_d:.1f}s {sw_dl:.1f}s infinite ease-in-out'
     trees_svg += (f'<g style="{swing}">{image(cb_i, x0_t, y0_t)}</g>' + image(pit_b, tx_ + PIT_BOX[0], PIT_BOX[1])
