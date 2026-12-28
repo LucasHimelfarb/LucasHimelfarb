@@ -1217,8 +1217,8 @@ for px in (372, 468, 566):                                              # postes
 
 
 # ---------- vegetación
-TREE_PAL = [(150, 184, 46), (104, 152, 34), (62, 116, 40), (34, 84, 52), (20, 54, 50), (14, 32, 36)]
-BARK = [(156, 96, 74), (116, 66, 54), (80, 44, 42), (52, 28, 32)]
+TREE_PAL = [(168, 184, 104), (130, 154, 80), (98, 126, 66), (70, 98, 58), (46, 70, 52), (28, 44, 40)]
+BARK = [(142, 132, 114), (108, 98, 84), (74, 68, 60), (46, 42, 40)]
 
 
 def street_tree(height, seed, young=True, parts=False, res=S):
@@ -1234,9 +1234,12 @@ def street_tree(height, seed, young=True, parts=False, res=S):
     jit = lambda v, a=.02: v + rt.uniform(-a, a)
     # masas de follaje: (cx, cy, rx, ry) en fracciones de la altura; capa 0 = atrás
     back = [(0, .27, .25, .19), (-.13, .44, .2, .14), (.13, .45, .2, .14)]
-    front = [(-.21, .62, .16, .085), (.21, .635, .15, .085),                      # masas laterales bajas
-             (-.17, .36, .14, .11), (.16, .34, .13, .11), (.0, .44, .15, .11), (.08, .49, .12, .09),
-             (-.07, .17, .12, .095), (.07, .1, .1, .085), (.15, .22, .1, .085)]   # copete
+    # copa llena de plátano: muchas matas chicas repartidas en un óvalo, de arriba hacia abajo
+    front = []
+    for row, (cy0, half, n_) in enumerate(((.1, .07, 2), (.19, .15, 3), (.3, .21, 4), (.41, .25, 5), (.52, .25, 5), (.61, .2, 4))):
+        for j_ in range(n_):
+            fx = (-half + 2 * half * j_ / (n_ - 1)) + rt.uniform(-.025, .025)
+            front.append((fx, cy0 + rt.uniform(-.025, .025), rt.uniform(.065, .1), rt.uniform(.05, .072)))
     CY, CR = .7, .82                                          # la copa ocupa la parte de arriba: tronco libre largo
     def place(lst):
         return [(cxt + mir * jit(x) * CR * Ht, jit(y) * CY * Ht, jit(rx, .015) * CR * Ht, jit(ry, .012) * CY * Ht)
@@ -1253,12 +1256,13 @@ def street_tree(height, seed, young=True, parts=False, res=S):
         for cx_, cy_, rx_, ry_ in clumps:
             dx_, dy_ = (xx_ + .5 - cx_) / rx_, (yy_ + .5 - cy_) / ry_
             dd = dx_ ** 2 + dy_ ** 2
-            edge = 1 + (nz - .5) * .45 + .12 * np.sin(np.arctan2(dy_, dx_) * 7 + cx_)   # borde dentado de hojas
+            edge = 1 + (nz - .5) * .95 + .1 * np.sin(np.arctan2(dy_, dx_) * 5 + cx_)   # borde dentado de hojas
             m = dd < edge
-            sh = dy_ * .85 - dx_ * .3 + (nz - .5) * .38 + darker                       # luz arriba a la izquierda
+            crown = (cy_ / Ht - .24) * .9 + (cx_ - cxt) / Wt * .5                        # volumen de la copa entera
+            sh = dy_ * .5 - dx_ * .18 + crown + (nz - .5) * .95 + darker               # luz arriba a la izquierda
             band = np.digitize(sh, [-.55, -.18, .18, .52, .85])
             col = np.array(TREE_PAL)[band]
-            col = np.where(((dd > edge - .22) & (dy_ > .1))[..., None], TREE_PAL[5], col)   # contorno oscuro abajo
+            col = np.where(((dd > edge - .16) & (dy_ > .35))[..., None], TREE_PAL[5], col)   # contorno oscuro abajo
             rgba[m, :3] = col[m]
             rgba[m, 3] = 255
         return rgba
