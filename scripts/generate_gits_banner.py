@@ -500,110 +500,171 @@ for i, (ox, d, a0, a1) in enumerate([(52, 11, -28, 10), (138, 14, 18, -16), (206
     body.append(f'<g style="transform-origin:{ox}px 110px;animation:{k} {d}s infinite ease-in-out">'
                 f'<polygon points="{ox - 1},110 {ox + 1},110 {ox + 12},-20 {ox - 12},-20" fill="url(#sl)"/></g>')
 
+def curve(pts, n=14):
+    """Curva suave (Catmull-Rom abierta) por los puntos."""
+    p = np.array([pts[0]] + list(pts) + [pts[-1]], float); out = []
+    for i in range(1, len(p) - 2):
+        a, b, c, e = p[i - 1], p[i], p[i + 1], p[i + 2]
+        for t in np.linspace(0, 1, n, endpoint=False):
+            out.append(tuple(.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - e) * t * t + (3 * b - a - 3 * c + e) * t ** 3)))
+    return out + [tuple(p[-1])]
+
+
 # ============================================================ autos voladores policiales
-# Sprite de 88x30 px dibujado al doble de densidad que la escena (1 px = 0.5 unidades).
+# Perfil de 88x30 unidades de diseño (1 = 0.5 unidades de escena), dibujado muy grande y reducido a CAR_R
+# píxeles por unidad de escena. La propulsión va empotrada en la panza: persianas de acero que orientan el
+# empuje. Lo único que se ve es la brasa entre las láminas y una cortina tenue de aire caliente.
 CAR_W, CAR_H, CAR_PX = 88, 30, .5
-FONT = {"P": "110101110100100", "O": "111101101101111", "L": "100100100100111",
-        "I": "111010010010111", "C": "111100100100111", "E": "111100110100111"}
+CAR_R = 5
+STROKES = {"P": [[(0, 1), (0, 0), (.62, 0), (.62, .52), (0, .52)], [(0, 0), (0, 1)]], "O": [[(0, 0), (.64, 0), (.64, 1), (0, 1), (0, 0), (.64, 0)]],
+           "L": [[(0, 0), (0, 1), (.58, 1)]], "I": [[(.1, 0), (.1, 1)]], "C": [[(.64, 0), (0, 0), (0, 1), (.64, 1)]],
+           "E": [[(.6, 0), (0, 0), (0, 1), (.6, 1)], [(0, .5), (.5, .5)]], "2": [[(0, 0), (.6, 0), (.6, .5), (0, .5), (0, 1), (.6, 1)]],
+           "6": [[(.6, 0), (0, 0), (0, 1), (.6, 1), (.6, .5), (0, .5)]], "3": [[(0, 0), (.6, 0), (.6, 1), (0, 1)], [(.1, .5), (.6, .5)]],
+           "5": [[(.6, 0), (0, 0), (0, .5), (.6, .5), (.6, 1), (0, 1)]], "4": [[(0, 0), (0, .55), (.6, .55)], [(.6, 0), (.6, 1)]], "-": [[(.1, .5), (.5, .5)]]}
+VENTS = ((11, 26), (60, 73))                             # bancos de persianas de empuje en la panza
+
+
+class Hull:
+    """Lienzo grande en unidades de diseño: planos con degradé vertical, líneas y ruido de chapa."""
+    K = 20
+
+    def __init__(self):
+        self.im = Image.new("RGBA", (CAR_W * self.K, CAR_H * self.K), (0, 0, 0, 0))
+
+    def pts(self, p):
+        return [(x * self.K, y * self.K) for x, y in p]
+
+    def fill(self, p, top, bot=None, alpha=1.0):
+        m = Image.new("L", self.im.size, 0); ImageDraw.Draw(m).polygon(self.pts(p), fill=255)
+        y0, y1 = min(q[1] for q in p), max(q[1] for q in p); bot = top if bot is None else bot
+        t = np.clip(((np.arange(self.im.height) + .5) / self.K - y0) / max(.01, y1 - y0), 0, 1)[:, None]
+        col = np.repeat((np.array(top, float) * (1 - t) + np.array(bot, float) * t)[:, None], self.im.width, 1)
+        a = np.asarray(self.im, float).copy(); q = (np.asarray(m, float) / 255 * alpha)[..., None]
+        a[..., :3] = np.where(a[..., 3:] > 0, a[..., :3] * (1 - q) + col * q, col); a[..., 3:] = np.maximum(a[..., 3:], q * 255)
+        self.im = Image.fromarray(a.astype(np.uint8), "RGBA")
+
+    def line(self, p, c, w=.3):
+        ImageDraw.Draw(self.im).line(self.pts(p), fill=tuple(c) + (255,), width=max(1, round(w * self.K)), joint="curve")
+
+    def disc(self, x, y, r, c):
+        k = self.K; ImageDraw.Draw(self.im).ellipse([(x - r) * k, (y - r) * k, (x + r) * k, (y + r) * k], fill=tuple(c) + (255,))
+
+    def text(self, s, x, y, h, c, w):
+        for ch in s:
+            for st in STROKES[ch]:
+                self.line([(x + a * h, y + b * h) for a, b in st], c, w)
+            x += h * (.5 if ch == "I" else .96)
 
 
 def car_sprite(ltr):
-    """Patrullero aéreo blindado, de perfil. Devuelve RGBA (CAR_H, CAR_W, 4)."""
-    im = Image.new("RGBA", (CAR_W, CAR_H))
-    d = ImageDraw.Draw(im)
-    poly = lambda pts, c: d.polygon(pts, fill=c)
-    line = lambda pts, c: d.line(pts, fill=c)
-    box = lambda x0, y0, x1, y1, c: d.rectangle((x0, y0, x1, y1), fill=c)
-    # alerón de cola
-    poly([(6, 4), (11, 4), (20, 11), (9, 11)], "#151c25")
-    line([(6, 4), (11, 4), (19, 10)], "#5d6f7c")
-    # casco: mitad superior, flanco y panza en tres planos de luz
-    poly([(4, 14), (10, 11), (28, 10), (36, 5), (51, 5), (63, 11), (80, 15), (84, 18), (80, 20), (6, 20)], "#1f2933")
-    poly([(4, 15), (84, 18), (80, 21), (66, 23), (14, 23), (5, 20)], "#161e27")
-    poly([(8, 21), (79, 21), (66, 24), (14, 24)], "#131b23")
-    # luz de cielo sobre las aristas superiores
-    line([(5, 14), (10, 11), (28, 10), (36, 5), (51, 5)], "#7d909c")
-    line([(52, 6), (63, 11), (80, 15), (83, 17)], "#8fa1ab")
-    line([(12, 12), (30, 12)], "#2f3c48")
-    # cabina: vidrio oscuro, parantes y reflejos
-    poly([(38, 7), (50, 7), (59, 11), (35, 11)], "#0d171f")
-    line([(37, 8), (49, 8)], "#1d3440")
-    line([(52, 8), (58, 11)], "#4f7482")
-    line([(41, 11), (44, 7)], "#35525f")
-    line([(47, 7), (47, 11)], "#1f2933")
-    line([(34, 12), (61, 12)], "#0b1016")
-    # puerta y paneles
-    poly([(41, 13), (60, 13), (63, 19), (41, 19)], "#8d989e")
-    line([(41, 13), (60, 13)], "#b4bdc0")
-    line([(41, 19), (63, 19)], "#5f6a71")
-    line([(52, 13), (52, 19)], "#4a555d")
-    box(54, 15, 56, 15, "#39434b")
-    line([(64, 13), (66, 20)], "#0b1016")
-    line([(67, 15), (78, 17)], "#3a4854")
-    line([(68, 18), (77, 19)], "#0b1016")
-    # franja inferior y rejillas del motor
-    line([(8, 20), (78, 20)], "#4a5a66")
-    for gx in (7, 9, 11):
-        line([(gx, 14), (gx, 18)], "#070a0e")
-    # toberas orientables
-    for x0, x1 in ((10, 27), (60, 73)):
-        poly([(x0, 21), (x1, 21), (x1 - 2, 26), (x0 + 2, 26)], "#2b3843")
-        line([(x0, 21), (x1, 21)], "#566773")
-        line([(x0 + 2, 23), (x1 - 2, 23)], "#0b1016")
-        box(x0 + 3, 26, x1 - 3, 26, "#4a5b67")
-    # barra de luces apagada, antena, faros
-    box(38, 3, 48, 4, "#10161d")
-    box(39, 3, 42, 3, "#4a1c22"); box(44, 3, 47, 3, "#1c2c54")
-    line([(31, 4), (31, 8)], "#3a4854")
-    box(81, 17, 83, 18, "#e6eef0")
-    box(4, 16, 4, 18, "#a8323a")
+    """Patrullero aéreo: cuña blindada de planos rectos, sin ruedas a la vista. La panza descarga por dos bancos de persianas."""
+    h = Hull(); seam = (7, 10, 13)
+    # aletas de cola, la lejana y la cercana
+    h.fill([(3.6, 7), (7, 7), (15, 11.6), (7, 12)], (32, 40, 47), (18, 23, 28)); h.fill([(1.6, 5.6), (5.8, 5.6), (17, 11.6), (6.4, 12.6)], (58, 70, 79), (24, 30, 36))
+    h.line([(1.6, 5.6), (5.8, 5.6), (16.6, 11.4)], (122, 138, 146), .28); h.line([(4.4, 7.6), (8.4, 11.6)], seam, .2)
+    # tobera trasera: rectangular, plana, con la brasa al fondo
+    h.fill([(.6, 14.6), (5, 13.4), (5, 19), (1.2, 18.4)], (50, 60, 67), (16, 20, 25)); h.fill([(.6, 15.5), (2.2, 15.2), (2.4, 17.7), (1.1, 17.6)], (132, 70, 36), (74, 34, 22)); h.line([(.8, 16.5), (4.4, 16.3)], seam, .3)
+    # casco: planta alta, flanco y panza metida hacia adentro
+    top = [(3.6, 13.6), (8, 11.8), (21, 10.4), (31.5, 9.4), (41, 5), (50.5, 4.5), (57, 6.2), (68, 11.6), (80, 15.4), (87.4, 18.4)]
+    h.fill(top + [(87.6, 19.3), (62, 18.2), (30, 16.4), (3.4, 16)], (62, 75, 85), (34, 42, 50))
+    h.fill([(3.4, 16), (30, 16.4), (62, 18.2), (87.6, 19.3), (82, 21.6), (74, 22.8), (12, 22.8), (4.6, 20)], (26, 33, 40), (12, 16, 20))
+    h.fill([(7.4, 21.4), (79, 22), (75.4, 24.8), (10.4, 24.8)], (31, 39, 46), (17, 22, 27)); h.line([(10.4, 24.7), (75.4, 24.7)], (62, 74, 82), .26); h.line([(7.4, 21.5), (79, 22)], seam, .22)
+    h.fill([(57, 6.2), (68, 11.6), (80, 15.4), (87.4, 18.4), (72, 16), (63, 12.4)], (104, 119, 127), (58, 70, 78))                    # capó, mira al cielo
+    h.fill([(8, 11.8), (21, 10.4), (31.5, 9.4), (33.4, 11.4), (10, 13.4)], (90, 104, 112), (50, 61, 69))                            # tapa del motor
+    for q in range(7):
+        h.line([(12 + q * 2.4, 12.6 - q * .2), (13.4 + q * 2.4, 11.6 - q * .2)], seam, .5)
+    h.line([(3.5, 16), (30, 16.4)], (92, 107, 115), .22); h.line([(62, 18.2), (87.4, 19.2)], (104, 120, 128), .22)
+    # cabina: vidrios planos, casi negros
+    h.fill([(33.6, 10.8), (41.6, 6), (50.2, 5.5), (56.2, 7), (64.4, 11.6), (63, 12.2), (34, 12)], (22, 34, 42), (6, 9, 12))
+    h.fill([(42, 6.3), (45.6, 6.1), (41.4, 11.6), (36, 11.4)], (84, 108, 118), (16, 26, 32), .7); h.fill([(56, 7.4), (57.4, 8.1), (62, 11.6), (59.6, 11.7)], (108, 132, 140), (26, 38, 45), .8)
+    h.fill([(51.2, 9.6), (52, 8.7), (53.2, 8.8), (53.7, 9.9), (55, 11.8), (50, 11.8)], (4, 6, 8))                                  # piloto
+    h.fill([(46.6, 5.7), (47.9, 5.6), (48.6, 12.1), (47, 12.1)], (30, 38, 45), (18, 23, 28)); h.line([(34, 12), (63, 12.2)], (80, 94, 102), .28)
+    # puerta blanca gastada
+    h.fill([(35.4, 12.8), (62.6, 13.2), (59.6, 20.4), (35.4, 20.4)], (160, 169, 171), (92, 101, 105)); h.line([(35.4, 12.9), (62.4, 13.3)], (204, 211, 210), .22)
+    r_ = random.Random(7)
+    for _ in range(46):                                      # mugre que sube desde la junta de abajo
+        x = r_.uniform(35.6, 59); l_ = r_.uniform(.4, 2.6); h.fill([(x, 20.4 - l_), (x + .25, 20.4 - l_), (x + .4, 20.4), (x - .1, 20.4)], (88, 94, 94), (56, 61, 61), .5)
+    h.line([(35.4, 12.8), (35.4, 20.4), (59.6, 20.4), (62.6, 13.2)], seam, .24); h.line([(48.8, 13), (48.8, 20.4)], (74, 82, 87), .16)
+    # toma de aire lateral que alimenta las turbinas, y paneles
+    h.fill([(20, 14.2), (32.6, 13.6), (32.6, 19.2), (24, 19.2)], (4, 6, 8)); h.line([(20, 14.2), (32.6, 13.6)], (98, 112, 119), .26)
+    for q in range(4):
+        h.line([(22.6 + q * 2.5, 14.2), (25.4 + q * 2, 19)], (36, 45, 52), .5)
+    h.line([(18, 12.2), (17, 22.6)], seam, .2); h.line([(66, 13.4), (64.4, 22.6)], seam, .22); h.line([(77, 16.8), (75.6, 22.2)], seam, .2); h.line([(66, 20.6), (76, 20.8)], (52, 63, 70), .22); h.line([(6, 20.6), (17, 21)], (46, 56, 63), .22)
+    # persianas de empuje, empotradas en la panza
+    for x0, x1 in VENTS:
+        h.fill([(x0, 22.5), (x1, 22.5), (x1 - .5, 24.2), (x0 - .5, 24.2)], (3, 4, 6)); h.fill([(x0 - .1, 23.6), (x1 - .4, 23.6), (x1 - .5, 24.2), (x0 - .5, 24.2)], (66, 36, 24), (138, 82, 50))
+        for x in np.arange(x0 + .4, x1, 1.7):
+            h.line([(x + .5, 22.5), (x - .2, 24.2)], (38, 47, 54), .5)
+        h.line([(x0 - .2, 22.4), (x1 + .2, 22.4)], (78, 91, 98), .2)
+    # aristas con luz de cielo, faro en ranura, luz de cola
+    h.line(top[:4], (136, 152, 159), .26); h.line(top[3:7], (120, 137, 145), .28); h.line(top[6:], (176, 191, 196), .3)
+    h.fill([(80, 17.2), (87.2, 18.6), (86.8, 19), (80, 18.1)], (240, 245, 242), (190, 204, 206)); h.fill([(79, 19.8), (84.6, 20), (82, 21.4), (78.6, 21.4)], (4, 6, 8))
+    h.fill([(3.7, 13.9), (4.7, 13.5), (4.7, 15.3), (3.8, 15.3)], (170, 46, 50), (96, 24, 30))
+    # barra de luces apagada, sensor y antenas
+    h.fill([(40.6, 4), (51.4, 3.4), (52, 4.8), (40, 5.4)], (28, 35, 41), (9, 12, 15)); h.fill([(41.4, 3.5), (45, 3.3), (45, 4.3), (41.4, 4.5)], (90, 32, 37), (46, 16, 20)); h.fill([(47, 3.2), (50.8, 3), (51, 4), (47, 4.2)], (35, 52, 95), (18, 26, 50))
+    h.line([(29.4, 3.6), (31, 9.4)], (74, 87, 95), .22); h.line([(27, 6.2), (27.8, 9.8)], (58, 69, 77), .2)
     if not ltr:
-        im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-        d = ImageDraw.Draw(im)
-    x = 15 if ltr else CAR_W - 15 - 23                                    # rótulo, nunca espejado
-    for ch in "POLICE":
-        for i, bit in enumerate(FONT[ch]):
-            if bit == "1":
-                d.point((x + i % 3, 14 + i // 3), "#c3ccd0")
-        x += 4
-    return im
+        h.im = h.im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    fx = (lambda x, w: x) if ltr else (lambda x, w: CAR_W - x - w)      # los rótulos nunca se espejan
+    h.text("POLICE", fx(36.8, 22), 14.6, 4.2, (18, 24, 31), .84); h.text("26354", fx(66.8, 8.6), 18.9, 1.9, (150, 162, 167), .3)
+    return h.im
+
+
+def exhaust_frames(res, n=8):
+    """Aire caliente que baja de las persianas y se deshace: n cuadros de turbulencia. El ruido es periódico, el bucle no salta."""
+    X0, X1, Y0, Y1 = -30, 90, 14, 58                         # unidades de diseño
+    w, h = round((X1 - X0) * res), round((Y1 - Y0) * res); gy, gx = np.mgrid[0:h, 0:w]; X, Y = X0 + (gx + .5) / res, Y0 + (gy + .5) / res
+    r_ = np.random.default_rng(515); G1, G2 = r_.random((16, 64)), r_.random((32, 128))
+
+    def turb(u, v, g):
+        gh, gw = g.shape; i, j = np.floor(v).astype(int), np.floor(u).astype(int); a, b = v - i, u - j; a, b = a * a * (3 - 2 * a), b * b * (3 - 2 * b); q = lambda p, s: g[p % gh, s % gw]
+        return (q(i, j) * (1 - a) + q(i + 1, j) * a) * (1 - b) + (q(i, j + 1) * (1 - a) + q(i + 1, j + 1) * a) * b
+    out = []
+    for f in range(n):
+        ph = f / n; A = np.zeros((h, w)); hot = np.zeros((h, w))
+        for x0, x1 in VENTS:                                 # vaho de aire caliente, corto y parejo
+            s = (Y - 24.8) / 15; s_ = np.clip(s, 0, 1); q = (X - (x0 + x1) / 2 + 6 * s_ ** 1.5) / ((x1 - x0) / 2 * (.9 + .35 * s_))
+            nz = turb(q * 2 + 9 + x0, s * 3 - ph * 16, G1) * .6 + turb(q * 5 + 40 + x0, s * 5 - ph * 32, G2) * .4
+            d = (s > 0) * (1 - s_) ** 2 * np.clip((1 - q ** 2) * 1.3, 0, 1) * (.35 + .65 * nz); A = np.maximum(A, d); hot = np.maximum(hot, d * np.exp(-s_ * 6))
+        s = (4 - X) / 30; s_ = np.clip(s, 0, 1); q = (Y - 16.3 - 3 * s_ ** 2) / (1.7 + 2.6 * s_)                         # escape de cola
+        nz = turb(q * 2.4 + 20, s * 2.4 - ph * 16, G1) * .5 + turb(q * 6 + 70, s * 4 - ph * 32, G2) * .5
+        d = (s > .1) * (1 - s_) ** 1.7 * np.clip(1 - q ** 2, 0, 1) * np.clip(.2 + (nz - .3) * 1.7, 0, 1) * .7; A = np.maximum(A, d)
+        col = np.array([134, 150, 158.]) * (1 - hot[..., None]) + np.array([206, 176, 146.]) * hot[..., None]
+        out.append(rgba(col, np.floor(np.clip(A, 0, 1) * 16 + bayer(h, w) + .5) / 16 * 92))
+    return out, X0, Y0
 
 
 css.append("@keyframes red{0%,49%{opacity:1}50%,100%{opacity:.08}}"
            # destello doble por color, alternado, como una baliza real
            "@keyframes sr{0%,9%,18%,27%{opacity:1}10%,17%,28%,100%{opacity:0}}"
            "@keyframes sb{0%,49%,60%,67%,78%,100%{opacity:0}50%,59%,68%,77%{opacity:1}}"
-           "@keyframes thr{0%,100%{opacity:.8}30%{opacity:.6}60%{opacity:.9}80%{opacity:.7}}"
+           "@keyframes exh{0%,12.49%{opacity:1}12.5%,100%{opacity:0}}"
            "@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(1px)}}")
 defs.append('<linearGradient id="hl" x1="0" y1="0" x2="1" y2="0">'
-            '<stop offset="0" stop-color="#e4eef2" stop-opacity=".34"/>'
+            '<stop offset="0" stop-color="#e4eef2" stop-opacity=".3"/><stop offset=".45" stop-color="#e4eef2" stop-opacity=".09"/>'
             '<stop offset="1" stop-color="#e4eef2" stop-opacity="0"/></linearGradient>')
-for gid, c, op in (("tg", "#8fc0d4", .55), ("rg", "#e0333f", .6), ("bg", "#3f6fe0", .65)):
+for gid, c, op in (("lg", "#eef4f4", .6), ("rg", "#e0333f", .5), ("bg", "#3f6fe0", .55)):
     defs.append(f'<radialGradient id="{gid}"><stop offset="0" stop-color="{c}" stop-opacity="{op}"/>'
                 f'<stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>')
 
 
 def flying_car(scale, ltr):
-    """Auto en unidades de escena. El sprite se remuestrea para conservar el tamaño de píxel."""
-    f = CAR_PX * scale
-    im = car_sprite(ltr)
-    if scale != 1:
-        a = np.asarray(im.resize((round(CAR_W * scale), round(CAR_H * scale)), Image.LANCZOS)).copy()
-        a[..., 3] = np.where(a[..., 3] > 110, 255, 0)
-        im = Image.fromarray(a)
+    """Auto en unidades de escena, dibujado directamente a su tamaño final."""
+    f = CAR_PX * scale; res = CAR_R * f                      # píxeles por unidad de diseño
+    a = np.asarray(car_sprite(ltr).resize((round(CAR_W * res), round(CAR_H * res)), Image.BOX), float).copy()
+    on = a[..., 3] > 110; a[..., :3] = np.where(on[..., None], posterize(a[..., :3], 72, 4), 0); a[..., 3] = on * 255
     flip = "" if ltr else f' transform="translate({CAR_W * f:g} 0) scale(-1 1)"'
-    under = f'<g{flip}><g transform="scale({f:g})">'
-    under += '<polygon points="83,17 83,19 176,40 176,14" fill="url(#hl)"/>'
-    for cx, rx, dl in ((18.5, 11, 0), (66.5, 9, .15)):
-        under += (f'<g style="animation:thr .5s {dl}s infinite"><ellipse cx="{cx}" cy="28" rx="{rx}" ry="5" fill="url(#tg)"/>'
-                  + rect(cx - 5, 27, 10, 1, "#c4dde6") + rect(cx - 3, 28, 6, 1, "#7fa9ba") + "</g>")
+    under = f'<g{flip}><g transform="scale({f:g})" shape-rendering="auto"><polygon points="86,18 86,18.8 178,38 178,12" fill="url(#hl)"/><polygon points="86,18.1 86,18.7 150,28 150,17" fill="url(#hl)"/>'
+    fr, x0, y0 = exhaust_frames(res)
+    for i, q in enumerate(fr):
+        under += f'<g opacity="{int(i == 0)}" style="animation:exh .96s {(i - 8) * .12:.2f}s infinite steps(1)"><g transform="translate({x0} {y0}) scale({1 / res:.5f})">{image(q, up=1)}</g></g>'
     under += "</g></g>"
-    sprite = f'<g transform="scale({CAR_PX})">{image(np.asarray(im))}</g>'
-    over = f'<g{flip}><g transform="scale({f:g})">'
-    for an, gid, x, c, hot in (("sr", "rg", 39, "#f04a52", "#ffd2d0"), ("sb", "bg", 44, "#5a86f0", "#d4e0ff")):
+    sprite = f'<g transform="scale({1 / CAR_R})">{image(a, up=1)}</g>'
+    over = f'<g{flip}><g transform="scale({f:g})" shape-rendering="auto"><ellipse cx="85.6" cy="18.4" rx="4" ry="2.4" fill="url(#lg)"/>'
+    for an, gid, x, c, hot in (("sr", "rg", 41.4, "#e8444c", "#ffd2d0"), ("sb", "bg", 47, "#4f7cea", "#d4e0ff")):
         over += (f'<g style="opacity:0;animation:{an} 1.3s infinite steps(1)">'
-                 f'<ellipse cx="{x + 2}" cy="4" rx="15" ry="9" fill="url(#{gid})"/>'
-                 + rect(x, 2, 4, 2, c) + rect(x + 1, 2, 2, 1, hot) + "</g>")
+                 f'<ellipse cx="{x + 1.8}" cy="3.6" rx="13" ry="8" fill="url(#{gid})"/>'
+                 + rect(x, 3.1, 3.7, 1.2, c) + rect(x + 1, 3.3, 1.7, .6, hot) + "</g>")
     return under + sprite + over + "</g></g>"
 
 
@@ -786,16 +847,6 @@ def pil_layer(draw, k=1.0, dx=0.0, dy=0.0):
 def over(img, layer):
     rgb, a = layer
     return img * (1 - a[..., None]) + rgb * a[..., None]
-
-
-def curve(pts, n=14):
-    """Curva suave (Catmull-Rom abierta) por los puntos."""
-    p = np.array([pts[0]] + list(pts) + [pts[-1]], float); out = []
-    for i in range(1, len(p) - 2):
-        a, b, c, e = p[i - 1], p[i], p[i + 1], p[i + 2]
-        for t in np.linspace(0, 1, n, endpoint=False):
-            out.append(tuple(.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - e) * t * t + (3 * b - a - 3 * c + e) * t ** 3)))
-    return out + [tuple(p[-1])]
 
 
 def holo_eye():
@@ -1005,7 +1056,7 @@ body.append(fog_layer(38, 92, 61, (92, 106, 112), .28, 75))
 body.append(fog_layer(62, 104, 67, (70, 82, 88), .32, 48, rev=True))
 
 body.append(f'<g style="animation:red 2.2s infinite steps(1)"><circle cx="{PYR_C}" cy="{PYR_TOP - 13}" r="4" fill="url(#rg)" shape-rendering="auto"/>{rect(PYR_C - .4, PYR_TOP - 13.4, .8, .8, "#ec5a60")}</g>')
-body.append(flight(19, .68, 32, 4, False, .95))   # auto volador medio
+body.append(flight(25, .68, 32, 4, False, .95))   # auto volador medio
 body.append(fog_layer(96, 128, 47, (62, 76, 86), .3, 60, rev=True))
 
 body.append(flight(11, 1, 25, 10, True, 1))      # auto volador cercano (pasa detrás del personaje)
