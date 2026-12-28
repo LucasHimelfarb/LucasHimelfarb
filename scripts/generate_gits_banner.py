@@ -845,16 +845,16 @@ body.append(spark_sign())
 
 # ============================================================ 7. proyección holográfica en el smog
 # Publicidad gigante proyectada sobre la bruma, sin marco: los bordes se deshacen en el humo.
-# Cuatro escenas inspiradas en las dos Blade Runner, dibujadas al triple de densidad que el fondo:
+# Cuatro escenas inspiradas en las dos Blade Runner, dibujadas a cinco píxeles por unidad:
 #   el ojo que refleja la ciudad en llamas | la geisha de los anuncios | el unicornio de origami |
 #   el caminante en el desierto naranja
-HRES = 3                                                 # píxeles por unidad de escena
+HRES = 5                                                 # píxeles por unidad de escena
 HOLO_W, HOLO_H = 64, 52                                  # tamaño en unidades
 HOLO_CX, HOLO_CY = PYR_C, 64
 SCREENS = [(118, 176, 192), (188, 78, 84), (158, 176, 188), (214, 136, 66)]   # luz que cada escena tira al entorno
 CYC, NS = 28, len(SCREENS)                               # 7 s por escena
 SP = 100 / NS
-SS = 4                                                   # supermuestreo del dibujo
+SS = 3                                                   # supermuestreo del dibujo
 hw, hh = HOLO_W * HRES * SS, HOLO_H * HRES * SS
 hy, hx = np.mgrid[0:hh, 0:hw]
 HX, HY = (hx + .5 - hw / 2) / (hh / 2), (hy + .5 - hh / 2) / (hh / 2)   # y: -1..1, x: -1.2..1.2
@@ -927,47 +927,120 @@ def holo_eye():
     return over(g, pil_layer(lashes))
 
 
-def holo_geisha():
-    """Rostro de geisha de perfil tres cuartos: maquillaje blanco, peinado alto con adornos, labios rojos."""
-    g = np.zeros((hh, hw, 3)); g[:] = (74, 16, 24)
-    g = mix(g, (158, 48, 52), smooth(1.15, .1, np.hypot(HX * .9, HY + .15)))
-    for k_ in range(-3, 4):                                                                # rayos del sol naciente, apenas
-        g = mix(g, (186, 72, 66), .3 * (np.abs(np.arctan2(HX, -HY + .9) - k_ * .28) < .06))
+def blur(a, r):
+    """Desenfoque gaussiano de un campo 0..1; r en unidades de la escena del holograma."""
+    k = r * hh / 2; f = max(1, int(k / 3)); im = Image.fromarray(np.asarray(a, np.float32), "F")
+    if f > 1:                                                # radios grandes: se calcula en chico
+        im = im.resize((hw // f, hh // f), Image.BOX)
+    x = np.arange(-int(3 * k / f) - 1, int(3 * k / f) + 2); g = np.exp(-(x * f / k) ** 2 / 2); g /= g.sum(); a = np.asarray(im, float); p = len(x) // 2
+    a = np.apply_along_axis(np.convolve, 0, np.pad(a, ((p, p), (0, 0)), "edge"), g, "valid"); a = np.apply_along_axis(np.convolve, 1, np.pad(a, ((0, 0), (p, p)), "edge"), g, "valid")
+    return np.asarray(Image.fromarray(a.astype(np.float32), "F").resize((hw, hh), Image.BICUBIC), float) if f > 1 else a
 
-    def art(d, P, w):
-        E = lambda x, y, rx, ry, c: d.ellipse(P([(x - rx, y - ry)])[0] + P([(x + rx, y + ry)])[0], fill=c)
-        hair, hair_l = (18, 10, 14, 255), (84, 40, 46, 255)
-        E(0, -.5, .52, .36, hair); E(-.44, -.2, .24, .38, hair); E(.44, -.2, .24, .38, hair); E(0, -.8, .27, .2, hair)   # peinado
-        for sx in (-1, 1):
-            for q in (.0, .07, .14):
-                d.line(P(curve([(sx * (.12 + q), -.84 + q), (sx * (.4 + q), -.6 + q), (sx * (.5 + q * .7), -.2)])), fill=hair_l, width=w(.012))
-        d.polygon(P(curve([(-.13, .5), (-.15, .8), (-.5, 1.1), (.5, 1.1), (.15, .8), (.13, .5)])), fill=(214, 176, 166, 255))   # cuello
-        d.polygon(P([(-1.0, 1.1), (-.62, .84), (-.2, .72), (.02, 1.1)]), fill=(120, 26, 36, 255))                       # kimono
-        d.polygon(P([(1.0, 1.1), (.62, .84), (.2, .72), (-.06, 1.1)]), fill=(152, 38, 46, 255))
-        d.line(P([(-.62, .84), (-.2, .72), (.02, 1.1)]), fill=(240, 214, 200, 255), width=w(.05))
-        d.line(P([(.62, .84), (.2, .72), (-.06, 1.1)]), fill=(240, 214, 200, 255), width=w(.05))
-        face = [(0, -.5), (.27, -.42), (.38, -.12), (.35, .2), (.2, .48), (0, .61), (-.2, .48), (-.35, .2), (-.38, -.12), (-.27, -.42), (0, -.5)]
-        d.polygon(P(curve(face)), fill=(246, 230, 220, 255))
-        d.polygon(P(curve([(.27, -.42), (.38, -.12), (.35, .2), (.2, .48), (.05, .6), (.2, .3), (.26, -.05), (.27, -.42)])), fill=(214, 176, 170, 255))
-        d.polygon(P(curve([(-.36, -.22), (-.24, -.44), (0, -.36), (.24, -.44), (.36, -.22), (.32, -.56), (0, -.66), (-.32, -.56), (-.36, -.22)])), fill=hair)
-        for sx in (-1, 1):
-            E(sx * .21, .12, .1, .07, (238, 190, 182, 255))                                                               # rubor
-            d.line(P(curve([(sx * .08, -.2), (sx * .18, -.25), (sx * .28, -.21)])), fill=(60, 26, 28, 255), width=w(.028))   # cejas
-            d.polygon(P(curve([(sx * .07, -.03), (sx * .17, -.1), (sx * .31, -.09), (sx * .18, -.01), (sx * .07, -.03)])), fill=(22, 10, 14, 255))
-            d.line(P(curve([(sx * .1, -.09), (sx * .2, -.14), (sx * .33, -.13)])), fill=(196, 44, 52, 255), width=w(.026))   # delineado rojo
-            E(sx * .175, -.058, .012, .012, (255, 240, 232, 255))
-        d.line(P(curve([(.03, -.06), (.045, .12), (.05, .17), (0, .19)])), fill=(206, 160, 152, 255), width=w(.018))        # nariz
-        d.polygon(P(curve([(-.1, .33), (-.04, .285), (0, .305), (.04, .285), (.1, .33), (0, .41), (-.1, .33)])), fill=(196, 20, 34, 255))
-        d.line(P([(-.08, .335), (0, .345), (.08, .335)]), fill=(104, 6, 18, 255), width=w(.014))
-        for x, y, r_ in ((-.46, -.5, .1), (-.33, -.64, .075), (.5, -.44, .085)):                                           # flores
-            for a_ in np.arange(0, 2 * np.pi, 2 * np.pi / 5):
-                E(x + np.cos(a_) * r_ * .62, y + np.sin(a_) * r_ * .62, r_ * .5, r_ * .5, (240, 150, 146, 255))
-            E(x, y, r_ * .32, r_ * .32, (252, 220, 150, 255))
-        for k_ in range(4):                                                                                                # colgantes
-            x = -.6 + k_ * .045
-            d.line(P([(x, -.42), (x - .01, -.02 + .05 * (k_ % 2))]), fill=(240, 200, 140, 255), width=w(.012))
-        d.line(P([(.2, -.78), (.78, -.98)]), fill=(240, 206, 146, 255), width=w(.026)); E(.79, -.985, .045, .045, (250, 224, 170, 255))
-    return over(g, pil_layer(art, .9, 0, .05))
+
+def normals(z):
+    """Normales de un relieve z(x, y) en las mismas unidades que HX, HY."""
+    gy, gx = np.gradient(z, 2 / hh); n = 1 / np.sqrt(gx ** 2 + gy ** 2 + 1)
+    return -gx * n, -gy * n, n
+
+
+def lit(n, d):
+    d = np.array(d, float) / np.linalg.norm(d)
+    return n[0] * d[0] + n[1] * d[1] + n[2] * d[2]
+
+
+def holo_geisha():
+    """El anuncio de la geisha: retrato en primer plano, apenas girado, maquillaje blanco y luz de estudio.
+
+    La cara es un relieve (cráneo, órbitas, nariz, labios) iluminado de verdad; los rasgos se pintan encima.
+    """
+    G = lambda x, y, sx, sy: np.exp(-(x / sx) ** 2 - (y / sy) ** 2)
+    S = .98; X, Y = HX / S + .02, (HY - .03) / S
+    smoke = fbm(hw, hh, 311, base=5); g = np.zeros((hh, hw, 3)); g[:] = (58, 12, 20)
+    g = mix(g, (164, 44, 48), smooth(1.2, .1, np.hypot(X * .9, Y + .1)) * (.55 + .7 * smoke))
+    # óvalo de la cara y giro de la cabeza
+    prof = np.array(curve([(-.66, .2), (-.54, .345), (-.36, .41), (-.1, .425), (.12, .41), (.3, .35), (.44, .262), (.55, .165), (.62, .075), (.645, .0)], 10))
+    w = np.interp(Y, prof[:, 0], prof[:, 1], left=.01, right=.0); w = np.maximum(w, 1e-3); u = X / w; face = (np.abs(u) < 1) & (Y > -.62) & (Y < .645)
+    yaw = .24; th = np.arcsin(np.clip(u, -1, 1)) - yaw; a = np.sin(th) * .43                    # a: posición sobre la cara, de frente
+    noseX = a - .012                                                                             # la nariz sobresale: el giro la corre
+    z = .4 * np.sqrt(np.clip(1 - u ** 2, 0, 1)) * smooth(-.1, .3, w) + .34 * np.sqrt(np.clip(1 - ((Y + .02) / .72) ** 2, 0, 1))
+    for sx in (-1, 1):
+        e = a - sx * .178
+        z += -.026 * G(e, Y + .12, .105, .07) + .014 * G(e, Y + .09, .075, .04) + .01 * G(a - sx * .15, Y + .21, .13, .05) + .02 * G(a - sx * .22, Y - .1, .12, .11)
+        z += .02 * G(noseX - sx * .046, Y - .176, .026, .028)
+    ridge = np.interp(Y, [-.3, -.2, -.1, .05, .14, .18, .222], [0, .004, .013, .034, .052, .046, 0]); wd = np.interp(Y, [-.2, 0, .14, .2], [.05, .042, .046, .05])
+    z += ridge * np.exp(-(noseX / wd) ** 2) + .016 * G(noseX, Y - .15, .036, .034)
+    lipU, lipL = np.exp(-((np.abs(a) - .028) / .062) ** 2 - ((Y - .318) / .022) ** 2), G(a, Y - .378, .07, .03)
+    z += .012 * lipU + .018 * lipL - .005 * G(a, Y - .347, .085, .008) + .016 * G(a, Y - .55, .1, .07) - .008 * G(a, Y - .45, .09, .03) - .003 * G(a, Y - .262, .014, .03)
+    n = normals(blur(z, .014))
+    key, fill, rim = np.clip(lit(n, (-.55, -.5, .72)), 0, 1), np.clip(lit(n, (.8, .1, .5)), 0, 1), np.clip(lit(n, (.97, -.1, -.05)), 0, 1)
+    ao = 1 - .38 * sum(G(a - s_ * .178, Y + .135, .085, .03) for s_ in (-1, 1)) - .3 * G(noseX, Y - .222, .06, .016) - .22 * G(a, Y - .43, .07, .02)
+    skin = np.array([96, 48, 56.]) + (key ** 1.25 * ao)[..., None] * np.array([172, 206, 188.]) + (fill * ao)[..., None] * np.array([58, 32, 36.]) + (rim ** 2.4)[..., None] * np.array([92, 14, 20.])
+    spec = np.clip(lit(n, (-.3, -.3, 1)), 0, 1) ** 40; skin += spec[..., None] * 26
+    # rubor y sombra de ojos carmín
+    for sx in (-1, 1):
+        e = a - sx * .178
+        skin = mix(skin, (206, 92, 92), .34 * G(a - sx * .27, Y - .07, .1, .085)); skin = mix(skin, (176, 26, 40), .72 * G(e - sx * .055, Y + .135 + sx * e * .25, .085, .03))
+        # ojo: párpados, esclerótica, iris, brillo y delineado
+        q = e / .098; in_ = np.clip(1 - q ** 2, 0, 1); tilt = -.024 * q * sx; up_, lo_ = -.096 - .046 * in_ ** .75 + tilt, -.094 + .02 * in_ + tilt; eye = (Y > up_) & (Y < lo_) & (np.abs(q) < 1)
+        skin = mix(skin, (212, 196, 192), eye); gaze = e + .006; r = np.hypot(gaze, Y + .112)
+        skin = mix(skin, (38, 18, 18), eye * smooth(.043, .038, r)); skin = mix(skin, (112, 58, 40), eye * smooth(.037, .02, r) * (Y > -.112) * .7); skin = mix(skin, (6, 4, 6), eye * smooth(.018, .014, r))
+        skin = mix(skin, (60, 24, 30), eye * smooth(.03, 0, Y - up_) * .75); skin = mix(skin, (255, 246, 240), smooth(.0105, .006, np.hypot(gaze + .015, Y + .126)))
+        lid = smooth(.0135, .006, np.abs(Y - up_ + .004)) * (np.abs(q) < 1.0); wing = smooth(.012, .004, np.abs(Y + .123 + .05 * (sx * q - 1))) * (sx * q > .93) * (sx * q < 1.34)
+        skin = mix(skin, (14, 6, 10), np.clip(lid + wing, 0, 1)); skin = mix(skin, (150, 30, 40), smooth(.008, .003, np.abs(Y - lo_)) * (sx * q > -.2) * (np.abs(q) < 1) * .8)
+        skin = mix(skin, (96, 44, 50), smooth(.007, .002, np.abs(Y - up_ + .03)) * (np.abs(q) < .85) * .5)                  # pliegue
+        # ceja: una mancha suave de carbón
+        b = (a - sx * .185) / .1; by = -.243 - .022 * (1 - b ** 2) - .012 * b * sx; skin = mix(skin, (44, 18, 22), .84 * smooth(.02, .006, np.abs(Y - by)) * smooth(1.05, .6, np.abs(b)))
+    # nariz: aletas y narinas en sombra
+    for sx in (-1, 1):
+        skin = mix(skin, (74, 20, 26), .8 * G(noseX - sx * .027, Y - .2, .015, .008))
+    # labios: chicos, de laca roja
+    m = np.abs(a) / .104; ut, ub, lb = .346 - .048 * np.clip(1 - m ** 1.8, 0, 1) + .012 * np.exp(-(a / .016) ** 2), .347 + .003 * np.cos(a * 60), .346 + .06 * np.clip(1 - m ** 2.2, 0, 1) ** .8
+    lips = smooth(.004, 0, ut - Y) * smooth(.004, 0, Y - lb) * (m < 1)
+    skin = mix(skin, np.clip(np.array([112, 4, 16.]) + (key ** 1.5)[..., None] * np.array([126, 22, 30.]) + (np.clip(lit(n, (-.35, -.5, 1)), 0, 1) ** 30)[..., None] * np.array([90, 96, 92.]), 0, 255), lips * .97)
+    skin = mix(skin, (44, 0, 8), lips * smooth(.007, .002, np.abs(Y - ub)))
+    # cuello, con la sombra del mentón, y kimono
+    nx = (X + .015) / (.17 + .1 * smooth(.62, .95, Y)); neck = (np.abs(nx) < 1) & (Y > .35); nk = np.clip(.3 + .75 * np.sqrt(np.clip(1 - nx ** 2, 0, 1)) - .42 * nx, 0, 1) * (1 - .62 * smooth(.3, 0, Y - .52 - .2 * np.abs(X)))
+    g = mix(g, np.array([72, 24, 34.]) + nk[..., None] * np.array([160, 158, 148.]), neck)
+
+    def cloth(d, P, w_):
+        d.polygon(P([(-1.3, 1.2), (-1.05, .92), (-.5, .78), (-.2, .7), (.06, 1.2)]), fill=(92, 16, 28, 255)); d.polygon(P([(1.3, 1.2), (1.05, .9), (.52, .76), (.2, .69), (-.12, 1.2)]), fill=(122, 24, 34, 255))
+        for i, c in enumerate(((226, 206, 196), (150, 34, 42), (214, 190, 178))):
+            o = i * .055; d.line(P([(-.2 - o, .69 + o * .4), (.05 - o, 1.2)]), fill=c + (255,), width=w_(.042)); d.line(P([(.2 + o, .68 + o * .4), (-.1 + o, 1.2)]), fill=tuple(int(v * .9) for v in c) + (255,), width=w_(.042))
+    cl, ca = pil_layer(cloth, S, -.02 * S, .03); fold = .72 + .5 * fbm(hw, hh, 317, base=9); g = over(g, (cl * fold[..., None], ca)); g = over(g, (skin, face.astype(float)))
+
+    # peinado: rodete, casco y alas laterales, con mechones que siguen el volumen
+    vol = [(0, -.6, .47, .3), (-.45, -.2, .25, .37), (.45, -.2, .235, .37), (0, -.86, .25, .2)]
+    hz_, own = np.zeros((hh, hw)) - 1, np.zeros((hh, hw), int)
+    for i, (cx, cy, rx, ry) in enumerate(vol):
+        q = 1 - ((X - cx) / rx) ** 2 - ((Y - cy) / ry) ** 2; h_ = np.where(q > 0, np.sqrt(np.clip(q, 0, 1)) * min(rx, ry) + (.1 if i in (1, 2) else 0), -1); own = np.where(h_ > hz_, i, own); hz_ = np.maximum(hz_, h_)
+    hairline = -.44 + .16 * (np.abs(X + .03) / .36) ** 3 - .03 * np.exp(-((X + .03) / .05) ** 2); hair = (hz_ > -1) & ~(face & (Y > hairline))
+    n2 = normals(blur(np.clip(hz_, 0, 1), .01)); st = np.random.default_rng(319).random(900); shade = np.zeros((hh, hw))
+    for i, (cx, cy, rx, ry) in enumerate(vol):
+        t = ((X - cx) / np.sqrt(np.clip(1 - ((Y - cy) / ry) ** 2, .02, 1)) / rx) if i in (0, 3) else (np.arctan2((Y - cy) / ry, (X - cx) / rx * (1 if i == 2 else -1)) * .0 + ((X - cx) / rx) + .25 * ((Y - cy) / ry) ** 2)
+        s_ = .45 * st[np.clip((t + 2) * 62, 0, 899).astype(int)] + .55 * st[np.clip((t + 2) * 21 + 300, 0, 899).astype(int)]; shade = np.where(own == i, s_, shade)
+    k1 = np.clip(lit(n2, (-.45, -.75, .55)), 0, 1); band = k1 ** 7
+    hc = np.array([15, 7, 11.]) + (k1 * (.4 + .6 * shade))[..., None] * np.array([34, 16, 20.]) + (band * (.25 + 1.1 * shade))[..., None] * np.array([150, 92, 92.]) + (np.clip(lit(n2, (.95, .1, .1)), 0, 1) ** 3 * (.4 + .8 * shade))[..., None] * np.array([150, 30, 34.])
+    g = mix(g, (30, 8, 14), smooth(.05, 0, Y - hairline) * face * (Y > hairline) * .55); g = over(g, (hc, blur(hair, .004)))
+
+    def jewels(d, P, w_):
+        E = lambda x, y, r, c, ry=None: d.ellipse(P([(x - r, y - (ry or r))])[0] + P([(x + r, y + (ry or r))])[0], fill=c + (255,))
+        for y, c in ((-.7, (92, 60, 30)), (-.712, (206, 158, 86)), (-.722, (250, 222, 160))):                              # peineta
+            d.line(P(curve([(-.24, y + .06), (-.1, y), (.1, y), (.24, y + .06)])), fill=c + (255,), width=w_(.03 if c[0] < 100 else .014))
+        for x0, y0, x1, y1 in ((.2, -.8, .74, -.98), (-.2, -.82, -.68, -1.0)):                                               # agujas
+            d.line(P([(x0, y0 + .008), (x1, y1 + .008)]), fill=(96, 58, 30, 255), width=w_(.026)); d.line(P([(x0, y0), (x1, y1)]), fill=(238, 198, 124, 255), width=w_(.012)); E(x1, y1, .04, (150, 30, 36)); E(x1 - .01, y1 - .012, .02, (240, 130, 116))
+        r_ = random.Random(23)
+        for x, y, r in ((-.5, -.47, .1), (-.37, -.6, .085), (-.6, -.33, .075), (-.42, -.42, .06)):                           # flores de seda
+            for ring, (k_, m_) in enumerate(((1, 8), (.7, 7), (.4, 5))):
+                for i in range(m_):
+                    an = i * 2 * np.pi / m_ + ring * .4; px_, py_ = x + np.cos(an) * r * .62 * k_, y + np.sin(an) * r * .62 * k_; l_ = .72 + .34 * (-np.cos(an) * .5 - np.sin(an) * .7) + .12 * ring
+                    E(px_ + .004, py_ + .006, r * .36 * k_ + .008, (96, 20, 34)); E(px_, py_, r * .36 * k_, tuple(int(min(255, v * l_)) for v in (232, 138, 140)))
+            for _ in range(5):
+                E(x + r_.uniform(-.012, .012), y + r_.uniform(-.012, .012), .006, (255, 226, 150))
+        for k_ in range(6):                                                                                               # flecos de metal
+            x = -.69 + k_ * .036
+            for j in range(9 - k_ % 2):
+                yy_ = -.27 + j * .042; E(x + .003, yy_ + .004, .0115, (92, 48, 30), .018); E(x, yy_, .009, (240, 200, 138), .016)
+    return over(g, pil_layer(jewels, S, -.02 * S, .03))
 
 
 def holo_unicorn():
@@ -1044,7 +1117,7 @@ def hologram(img, seed):
     h, w, _ = small.shape
     sy, sx = np.mgrid[0:h, 0:w]
     X_, Y_ = (sx + .5 - w / 2) / (w / 2), (sy + .5 - h / 2) / (h / 2)
-    small = posterize(small, 80, 6)
+    small = posterize(small, 200, 4)
     n = fbm(w, h, seed, base=4, octaves=4)
     n = np.clip((n - .5) * 2.4 + .5, 0, 1)
     r = (np.abs(X_) ** 2.3 + np.abs(Y_) ** 2.3) ** (1 / 2.3)
