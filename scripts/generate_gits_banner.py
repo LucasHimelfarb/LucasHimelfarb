@@ -86,6 +86,19 @@ def posterize(rgb, colors=48, strength=14):
     return np.asarray(q.convert("RGB"), dtype=float)
 
 
+def png(im):
+    """PNG más liviano sin perder nada: con paleta si los colores (con su alfa) entran en 256."""
+    def save(i, **k):
+        b = io.BytesIO(); i.save(b, "PNG", optimize=True, **k); return b.getvalue()
+    a = np.asarray(im).copy(); a[a[..., 3] == 0] = 0; best = save(Image.fromarray(a, "RGBA"))
+    cols, idx = np.unique(a.reshape(-1, 4), axis=0, return_inverse=True)
+    if len(cols) <= 256:
+        o = np.argsort(cols[:, 3], kind="stable"); rank = np.empty(len(o), int); rank[o] = np.arange(len(o)); cols = cols[o]
+        p = Image.fromarray(rank[idx].reshape(a.shape[:2]).astype(np.uint8), "P"); p.putpalette(cols[:, :3].tobytes())
+        best = min(best, save(p, transparency=bytes(cols[:, 3].tolist())), key=len)
+    return best
+
+
 def image(rgba, x=0, y=0, attrs="", up=UP):
     """Incrusta un array RGBA (uint8) recortado a su bbox como <image>."""
     a = np.asarray(rgba, dtype=np.uint8)
@@ -95,9 +108,7 @@ def image(rgba, x=0, y=0, attrs="", up=UP):
     x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
     crop = Image.fromarray(a[y0:y1, x0:x1], "RGBA")
     crop = crop.resize((crop.width * up, crop.height * up), Image.NEAREST)
-    buf = io.BytesIO()
-    crop.save(buf, "PNG", optimize=True)
-    uri = base64.b64encode(buf.getvalue()).decode()
+    uri = base64.b64encode(png(crop)).decode()
     return (f'<image x="{x + x0}" y="{y + y0}" width="{x1 - x0}" height="{y1 - y0}" '
             f'preserveAspectRatio="none" image-rendering="optimizeSpeed" '
             f'href="data:image/png;base64,{uri}"{attrs}/>')
