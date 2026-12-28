@@ -23,6 +23,7 @@ casi 1:1 en la pantalla y los detalles (caras, ruedas, ventanas) salen nítidos.
 import base64
 import io
 import random
+import re
 import zlib
 from pathlib import Path
 
@@ -4064,6 +4065,13 @@ body.append(rect(0, 0, W, H, "#1e4a36", ' opacity=".08"'))
 body.append(rect(0, 0, W, H, "url(#vig)"))
 body.append(rect(0, 0, W, 6, "#000") + rect(0, H - 6, W, 6, "#000"))
 
+# imágenes repetidas (las dos copias de cada tramo): se definen una vez y se reutilizan
+_all = "".join(body); _n = {}
+for m_ in re.finditer(r"<image [^>]*/>", _all):
+    _n[m_.group(0)] = _n.get(m_.group(0), 0) + 1
+_ids = {t_: f"i{j_}" for j_, t_ in enumerate(t_ for t_, c_ in _n.items() if c_ > 1)}
+defs += [f'<image id="{id_}"{t_[6:]}' for t_, id_ in _ids.items()]
+body = [re.sub(r"<image [^>]*/>", lambda m_: f'<use href="#{_ids[m_.group(0)]}"/>' if m_.group(0) in _ids else m_.group(0), b_) for b_ in body]
 svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{OUT_W}" height="{OUT_H}" '
        f'shape-rendering="crispEdges"><defs>{"".join(defs)}</defs><style>{"".join(css + WHEEL_CSS)}</style>'
        f'{rect(0, 0, W, H, "#05060c")}{"".join(body)}</svg>')
