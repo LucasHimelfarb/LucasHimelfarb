@@ -1636,35 +1636,8 @@ for yr in range((AVE_TOP + 4) * S, H * S):
         near[yr, (aX > WR) & (aX <= WR + .7), :3] = (150, 152, 146)   # canto hacia la calzada
 
 
-def hydrant(res=S):
-    """Hidrante neoyorquino: tapa en cúpula con tuerca, collar, bocas laterales con cadena, base con brida."""
-    K = 4 * res
-    big = Image.new("RGBA", (9 * K, 14 * K), (0, 0, 0, 0)); d = ImageDraw.Draw(big)
-    R = lambda x0, y0, x1, y1, c: d.rectangle([x0 * K, y0 * K, x1 * K - 1, y1 * K - 1], fill=c)
-    red, hi, sh, dk = (178, 38, 40), (226, 104, 96), (134, 26, 30), (96, 18, 22)
-    R(1.2, 12.6, 7.8, 14, dk)                                            # brida de la base
-    R(1.6, 12.2, 7.4, 12.8, sh)
-    R(2.2, 4.8, 6.8, 12.4, red)                                          # cuerpo
-    R(2.2, 4.8, 3.2, 12.4, hi)                                           # brillo (luz de la izquierda)
-    R(5.8, 4.8, 6.8, 12.4, sh)
-    d.ellipse([2.2 * K, 1.4 * K, 6.8 * K, 6.2 * K], fill=red)            # cúpula
-    d.ellipse([2.8 * K, 1.9 * K, 4.4 * K, 3.9 * K], fill=hi)
-    R(3.8, .2, 5.2, 1.8, sh)                                             # tuerca de maniobra
-    R(3.8, .2, 4.2, 1.8, red)
-    R(1.8, 4.4, 7.2, 5.2, sh)                                            # collar
-    R(1.8, 4.4, 7.2, 4.7, red)
-    for x0_ in (0, 6.8):                                                 # bocas laterales con tapa
-        R(x0_, 6.6, x0_ + 2.2, 8.2, red)
-        R(x0_ + (0 if x0_ == 0 else 1.6), 6.4, x0_ + (.6 if x0_ == 0 else 2.2), 8.4, sh)
-    d.ellipse([3.3 * K, 6.9 * K, 5.7 * K, 9.3 * K], fill=sh)             # boca de bomberos (de frente)
-    d.ellipse([3.8 * K, 7.4 * K, 5.2 * K, 8.8 * K], fill=red)
-    d.line([(1.2 * K, 8.2 * K), (2.4 * K, 9.6 * K), (3.4 * K, 9.0 * K)], fill=(70, 70, 74), width=max(1, K // 3))   # cadena
-    return _finish(big, 9 * res, 14 * res)
-
-
 # hidrante junto al cordón (después de las sendas: queda por delante)
 HX, HB = GX - 30, GROUND + 3                             # pegado al cordón
-hyd = hydrant()
 # (va en su propia capa, ordenada por profundidad; ver más abajo)
 
 
@@ -3583,25 +3556,57 @@ def officer_writing(h, k, res=HR):
     return out
 
 
-def no_parking_sign(h, res=S):
-    """Cartel argentino de prohibido estacionar: círculo rojo con la E tachada, sobre un poste."""
-    K = 4 * res
-    w = int(h * .32)
-    big = Image.new("RGBA", (w * K, (h + 1) * K), (0, 0, 0, 0)); d = ImageDraw.Draw(big)
-    cxs, r = w * K / 2, w * K * .46
-    d.rectangle([cxs - K * .6, r * 1.6, cxs + K * .6, (h + 1) * K], fill=(70, 76, 74))                  # poste
-    cy_ = r + K
-    d.ellipse([cxs - r, cy_ - r, cxs + r, cy_ + r], fill=(206, 30, 40))
-    d.ellipse([cxs - r * .76, cy_ - r * .76, cxs + r * .76, cy_ + r * .76], fill=(244, 244, 238))
-    ex, ey, eh = cxs - r * .28, cy_ - r * .42, r * .84                                                   # la E
-    d.rectangle([ex, ey, ex + r * .14, ey + eh], fill=(20, 20, 20))
-    for yy_e in (0, .43, .86):
-        d.rectangle([ex, ey + eh * yy_e - r * .02, ex + r * .5, ey + eh * yy_e + r * .12], fill=(20, 20, 20))
-    d.line([(cxs - r * .54, cy_ - r * .54), (cxs + r * .54, cy_ + r * .54)], fill=(206, 30, 40), width=int(r * .2))
-    d.ellipse([cxs - r * .9, cy_ - r * .9, cxs - r * .3, cy_ - r * .3], outline=(236, 90, 96), width=max(1, K // 3))  # brillo del borde
-    return _finish(big, w * res, (h + 1) * res)
+def hydrant():
+    """Hidrante neoyorquino: bonete con tuerca, collares con bulones, bocas laterales con cadena y brida de base."""
+    p = Prop(10, 15.2, 21); r, hi = (134, 34, 34), (226, 128, 112); c = 5
+    p.cyl(1.2, 13.8, 8.8, 15.1, (84, 26, 26)); p.cyl(1.7, 13, 8.3, 13.9, r)
+    for x in (1.7, 3.5, 5.6, 7.5):
+        p.box(x, 12.6, x + .7, 13.2, (98, 88, 80)); p.ln([(x + .08, 12.66), (x + .6, 12.66)], (178, 166, 150), .14)
+    p.cyl(2.7, 5.6, 7.3, 13, r, 2.5, 7.5)
+    dome = [(2.5 + 2.5 * (1 - np.cos(a)), 5.4 - 3.3 * np.sin(a)) for a in np.linspace(0, np.pi, 28)]
+    u = (p.x - 2.5) / 5; v = np.clip((p.y - 2) / 3.4, 0, 1)
+    p.paint(dome, np.array(r, float) * np.clip(1.75 - np.hypot((u - .28) * 1.7, (v - .38) * 1.1) * 1.5, .45, 1.8)[..., None] + (np.exp(-(((u - .27) / .1) ** 2 + ((v - .4) / .2) ** 2)) * 90)[..., None])
+    for x in (3.6, 5.1, 6.5):                                                    # nervios del bonete
+        p.ln([(x, 5.1), (5 + (x - 5) * .35, 2.5)], (86, 22, 24), .16)
+    p.cyl(4.2, 1.2, 5.8, 2.5, r); p.poly([(4.4, .1), (5.6, .1), (5.8, 1.3), (4.2, 1.3)], (100, 90, 82)); p.box(4.45, .15, 4.8, 1.2, (188, 176, 160))
+    p.cyl(1.9, 5.1, 8.1, 6.1, r); p.ln([(2, 5.16), (6.8, 5.16)], hi, .16); p.ln([(2, 6.1), (8, 6.1)], (58, 16, 18), .18)
+    for x in (2.2, 4, 5.8, 7.4):
+        p.box(x, 5.35, x + .42, 5.75, (92, 28, 28))
+    for s in (-1, 1):                                                            # bocas laterales, con su tapa
+        X = lambda q: c + s * q
+        g = np.interp(p.y, [7, 7.5, 8.2, 9.5], [1.2, 1.6, 1, .5])[..., None] * (1 if s < 0 else .72)
+        p.paint([(X(2.2), 7.2), (X(3.7), 7.2), (X(3.7), 9.4), (X(2.2), 9.4)], np.array(r, float) * g); p.paint([(X(3.6), 6.9), (X(4.5), 6.9), (X(4.5), 9.7), (X(3.6), 9.7)], np.array([112, 104, 96.]) * g); p.paint([(X(4.5), 7.8), (X(5), 7.8), (X(5), 8.8), (X(4.5), 8.8)], np.array([92, 84, 78.]) * g)
+    p.ell(c, 9.2, 2.05, (60, 16, 18)); p.ell(c - .05, 9.1, 1.85, (112, 104, 96)); p.ell(c, 9.2, 1.4, (76, 70, 66)); p.ell(c - .1, 9.1, 1.2, (138, 130, 120))   # boca de bomberos
+    p.poly([(c - .5, 8.6), (c + .4, 8.6), (c + .4, 9.6), (c - .5, 9.6)], (84, 78, 72)); p.ln([(c - .45, 8.65), (c + .35, 8.65)], (206, 198, 182), .16)
+    for pts in ([(1, 9.5), (1.5, 11.2), (2.6, 11.6), (3.4, 10.6)], [(9, 9.5), (8.6, 11), (7.6, 11.5), (6.6, 10.6)]):
+        for i, (x, y) in enumerate(_smooth_open(pts, 5)):
+            p.ell(x, y, .2, (52, 48, 46) if i % 2 else (148, 140, 128))          # cadenas
+    p.ln([(3.2, 6.4), (3.1, 12.6)], hi, .22)
+    p.wear(.55, (92, 58, 40), .35)
+    return p.done(80)
 
 
+def no_parking_sign(h):
+    """Cartel argentino de prohibido estacionar: chapa reflectiva con la E tachada, en un caño galvanizado con abrazaderas."""
+    w = h * .32; p = Prop(w, h, 23); c, r = w / 2, w * .47; y = r + .2
+    p.cyl(c - .55, 1, c + .55, h - .3, (112, 118, 114)); p.cyl(c - 1.2, h - .9, c + 1.2, h, (74, 78, 74))
+    p.ell(c + .15, y + .2, r, (54, 14, 18)); red = np.array([178, 34, 40.]) * np.interp(p.y - p.x * .3, [-2, 4, 12], [1.25, 1.0, .72])[..., None]
+    circ = lambda q: [(c + q * np.cos(a), y + q * np.sin(a)) for a in np.linspace(0, 2 * np.pi, 72)]
+    p.paint(circ(r), red); p.paint(circ(r * .97), red); p.d.arc(p.P([(c - r * .97, y - r * .97)])[0] + p.P([(c + r * .97, y + r * .97)])[0], 170, 290, fill=(236, 120, 112), width=int(.18 * p.k))
+    p.paint(circ(r * .74), np.array([222, 222, 210.]) * np.interp(p.y + p.x * .35, [3, 7, 9, 14], [1.08, 1.0, .93, .84])[..., None])
+    e = r * .43; b = r * .15
+    p.box(c - e * .72, y - e, c - e * .72 + b * 1.15, y + e, (24, 24, 25))
+    for q in (-1, -b / 2 / e, 1 - b / e):
+        p.box(c - e * .72, y + e * q, c + e * .7, y + e * q + b, (24, 24, 25))
+    a = r * .56; p.ln([(c - a, y - a), (c + a, y + a)], (178, 34, 40), r * .19)
+    for q in (-r * .85, r * .85):
+        p.ell(c, y + q, .3, (120, 124, 118)); p.ell(c - .06, y + q - .06, .14, (214, 216, 206))
+    p.box(c - .5, h * .56, c + .5, h * .56 + 2.4, (190, 182, 158)); p.ln([(c - .3, h * .56 + .6), (c + .3, h * .56 + .6)], (60, 66, 90), .2)
+    p.wear(.22, (92, 76, 58), .15)
+    return p.done(72)
+
+
+hyd = hydrant()
 PCL, VCL = 80, 76                                        # largo del patrullero y del infractor
 PCX = GX + GW + 8                                        # pasada la esquina (cruza la costura del tile)
 PBASE = GROUND                                           # ruedas contra el cordón
@@ -3791,7 +3796,7 @@ PIT_RAIL = 3.2                                               # alto de la vallit
 PIT_BOX = (-12, PIT_FAR - 5, 12, PIT_NEAR + 1)               # lienzo del sprite, relativo al centro del cantero
 
 
-def tree_pit_sprites(seed, res=S):
+def tree_pit_sprites(seed, res=HR):
     """Cantero con borde de cemento, tierra con terrones, hojas secas y yuyitos, y una vallita baja de hierro.
     Devuelve (atrás, adelante): atrás va antes del tronco (tierra, laterales); adelante, después (el frente
     de la vallita tapa la base del tronco)."""
@@ -3836,7 +3841,7 @@ def tree_pit_sprites(seed, res=S):
     for k_ in range(9):                                                                            # aros entre postes
         xa_ = -PIT_HW_N + (k_ + .5) * (2 * PIT_HW_N / 9)
         dfr.arc([*P(xa_ - .75, PIT_NEAR - PIT_RAIL + .1), *P(xa_ + .75, PIT_NEAR - .9)], 180, 360, fill=iron, width=max(1, K // 3))
-    fin = lambda im_: _finish(im_, int(Wc / 4), int(Hc / 4))
+    fin = lambda im_: _hd(im_, int(Wc / 4), int(Hc / 4), 64)
     return fin(back), fin(front)
 
 
