@@ -550,12 +550,35 @@ def shot_witness():
     return s + f'<g clip-path="url(#gl)"><g style="animation:gz {T}s infinite linear"><ellipse cx="{gx:.1f}" cy="{gy:.1f}" rx="1" ry="4" fill="#c8ffe6" opacity=".5"/><ellipse cx="{gx + 12:.1f}" cy="{gy + 1:.1f}" rx=".7" ry="3.4" fill="#c8ffe6" opacity=".45"/></g></g>'
 
 
+# ============================================================ toma 4: el vacío
+def shot_void():
+    C = city(11, (-400, 400), (-330, 330), lambda x, y: 150); bg, street = shade(camera((0, 0, 330), 0, -np.pi / 2 + 1e-4, 230), C, split=True); gr = np.asarray(Image.fromarray(street).resize((W * R, H * R)))
+    s = photo(np.where(blur(gr.astype(float), 3)[..., None] > .02, bg, 0), q=66); k = 230 / 330; r = random.Random(4); css.append("@keyframes cv{from{transform:translateY(0)}to{transform:translateY(128px)}}@keyframes ch{from{transform:translateX(0)}to{transform:translateX(320px)}}")
+    def lane(at, d, vert, n, dur):
+        L_ = 128 if vert else 320; o = ""
+        for j in range(n):
+            q = (j + r.uniform(-.3, .3)) / n * L_; a, b = ("#fff0c8", "#ff4a3c") if d > 0 else ("#ff4a3c", "#fff0c8")
+            for e in (0, -L_):
+                y = q + e; o += (f'<path d="M{at - .7} {y:.1f}h1.4v2.9h-1.4z" fill="#0c1214"/><path d="M{at - .7} {y + 2.9:.1f}h.5v.6h-.5zm.9 0h.5v.6h-.5z" fill="{a}"/><path d="M{at - .7} {y - .4:.1f}h.5v.5h-.5zm.9 0h.5v.5h-.5z" fill="{b}"/>' if vert else
+                                 f'<path d="M{y:.1f} {at - .7}h2.9v1.4h-2.9z" fill="#0c1214"/><path d="M{y + 2.9:.1f} {at - .7}h.6v.5h-.6zm0 .9h.6v.5h-.6z" fill="{a}"/><path d="M{y - .4:.1f} {at - .7}h.5v.5h-.5zm0 .9h.5v.5h-.5z" fill="{b}"/>')
+        return f'<g style="animation:c{"v" if vert else "h"} {dur}s infinite linear{"" if d > 0 else " reverse"}">{o}</g>'
+    cars = "".join(lane(160 + x * k, 1 if x < 0 else -1, True, n, dur) for x, n, dur in ((-10, 5, 11), (-4.5, 4, 9), (4.5, 5, 10), (10, 4, 12))) + "".join(lane(64 - y * k, 1 if y < -7 else -1, False, 8, dur) for y, dur in ((-10, 24), (-4, 27)))
+    s += cars + photo(np.where(blur((~gr).astype(float), 3)[..., None] > .02, bg, 0), alpha=~gr); n = 40
+    def drop(i):
+        t = i / (n - 1); z = 1 / (1 + 11 * t ** 2.7); px = max(9, int(156 * z)); w = .28 * np.sin(t * 7); ang = -.5 + 1.5 * t; up, rt = np.array([np.sin(ang), np.cos(ang), 0]), np.array([np.cos(ang), -np.sin(ang), 0]); p = pose(up=up + (0, 0, .12), fwd=(0, 0, 1), head=(0, 1, .1), look=(0, .05, 1), hair=(.12 * np.sin(t * 40), .26, .12), ual=(-1, .32 + w * .3, .3), fal=(-.75, .8, .4), uar=(1, .22 - w * .3, .3), far=(.8, .75, .4), thl=(-.36, -1, .25), shl=(-.08, -1, -.35 + w * .4), thr=(.3, -1, .5), shr=(.05, -.9, -.6 - w * .4), ftl=(-.2, -1, .3), ftr=(.2, -1, .3))
+        c, a, N, _ = sprite(skeleton(p), np.eye(3), (2.3, 2.3), px, None, 56, key=(-.45, .5, .6), kc=(150, 188, 184), low=(140, 150, 90), amb=.5, rim=.8); h, w_ = a.shape; cx, cy = 160 + 3 * np.sin(t * 5), 66 + 3 * t; x, y = round((cx - w_ / R / 2) * R), round((cy - h / R / 2) * R); tt = t * 4.6; q = np.interp(tt, [0, .8, 2.2, 3.1, 4.5], [0, 0, 1, 1, 2])
+        if q > 0:
+            c, a = camo(c, a, N, bg, x, y, q, 9)
+        return image(rgba(posterize(c, 44, 3), a * 255), x / R, y / R) if q < 1.98 else ""
+    return s + frames(17.5, 22.1, pmap(drop, range(n)))
+
+
 # ============================================================ montaje
 css.append("@keyframes bk{0%,45%{opacity:.9}50%,100%{opacity:.08}}")
 for gid, c, op in (("red", "#ff4038", .9), ("cg", "#1f9a5c", .28)):
     defs.append(f'<radialGradient id="{gid}"><stop offset="0" stop-color="{c}" stop-opacity="{op}"/><stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>')
 defs.append('<radialGradient id="vig" cx=".5" cy=".5" r=".75"><stop offset=".5" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".6"/></radialGradient>')
-SHOTS = ((0, 8, shot_ledge), (8, 13, shot_fall), (13, 17.5, shot_witness))
+SHOTS = ((0, 8, shot_ledge), (8, 13, shot_fall), (13, 17.5, shot_witness), (17.5, 22.9, shot_void))
 for t0, t1, make in SHOTS:
     body.append(during(t0, t1, make()))
 body.append(f'<rect width="{W}" height="{H}" fill="url(#vig)"/>')
