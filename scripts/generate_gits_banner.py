@@ -359,7 +359,7 @@ for lane, (ly, n, dur) in enumerate([(30, 5, 34), (44, 6, 28), (58, 4, 22)]):
         body.append(f'<g opacity="{.35 + lane * .15:.2f}" style="transform:translate({a}px,{ly}px);'
                     f'animation:{k} {dur * random.uniform(.8, 1.3):.1f}s {-random.uniform(0, dur):.1f}s infinite linear">'
                     f'{rect(0, 0, 2, 1, col)}</g>')
-body.append(flight(36, .35, 40, 0, True, .7))    # auto volador muy lejano
+body.append(flight(37, .4, 44, -6, True, .75))    # auto volador muy lejano
 
 # ============================================================ 5. niebla lejana (deriva)
 def fog_layer(y0, y1, seed, color, maxa, dur, rev=False):
@@ -527,10 +527,10 @@ for i, (hi, lo) in enumerate(SCREENS):
 body.append(rect(bx - 1, by - 1, bw_ + 2, 1, "#0c0b12") + rect(bx - 1, by + bh_, bw_ + 2, 1, "#0c0b12"))
 
 body.append(rect(PYR_C - 1, PYR_TOP - 13, 2, 1, "#d23a44", ' style="animation:red 2.2s infinite steps(1)"'))
-body.append(flight(16, .55, 26, 4, False, .9))   # auto volador medio
+body.append(flight(19, .68, 32, 4, False, .95))   # auto volador medio
 body.append(fog_layer(96, 128, 47, (62, 76, 86), .3, 60, rev=True))
 
-body.append(flight(12, .8, 19, 10, True, 1))      # auto volador cercano (pasa detrás del personaje)
+body.append(flight(11, 1, 25, 10, True, 1))      # auto volador cercano (pasa detrás del personaje)
 
 # ============================================================ 8. azotea en primer plano
 near = np.zeros((H, W)); near_rgb = np.zeros((H, W, 3))
