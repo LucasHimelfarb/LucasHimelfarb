@@ -2881,7 +2881,7 @@ HERO_STYLE = {
     "neo": dict(coat=(16, 16, 19), coat_hi=(96, 98, 110), inner=(40, 40, 46), inner_hi=(60, 60, 68), pants=(16, 16, 18),
                 boot=(14, 14, 16), boot_hi=(60, 60, 66), skin=(212, 166, 134), skin_sh=(170, 124, 98),
                 hair=(56, 38, 26), hair_hi=(92, 66, 46), flare=.05, hem=.92, collar="mao", buttons=False,
-                lean=.075, arm=.5),                                   # decidido: inclinado hacia adelante
+                lean=.045, arm=.42),                                   # decidido: inclinado hacia adelante
     "morpheus": dict(coat=(18, 22, 20), coat_hi=(88, 104, 96), inner=(96, 30, 42), inner_hi=(140, 52, 64),
                      pants=(34, 30, 28), boot=(54, 36, 26), boot_hi=(100, 72, 54), skin=(198, 142, 108),
                      skin_sh=(160, 108, 80), hair=None, hair_hi=None, flare=.08, hem=.93, collar="lapel", buttons=True,
@@ -3054,6 +3054,18 @@ def claude_pin(d, cx_, cy_, r_):
     d.ellipse([cx_ - r_ * .3, cy_ - r_ * .3, cx_ + r_ * .3, cy_ + r_ * .3], fill=(240, 150, 114))
 
 
+def rim_light(im, col):
+    """Filo de luz fría de un píxel en los bordes de arriba y de adelante: separa la ropa negra del fondo."""
+    a = np.asarray(im).astype(float).copy()
+    m = a[..., 3] > 0
+    dark_ = m & (a[..., :3].max(-1) < 70)
+    up, left = np.zeros_like(m), np.zeros_like(m)
+    up[1:], left[:, 1:] = m[:-1], m[:, :-1]
+    e = dark_ & (~up | ~left)
+    a[e, :3] = a[e, :3] * .45 + np.array(col, float) * .55
+    return Image.fromarray(a.astype(np.uint8), "RGBA")
+
+
 def hero(kind, H_, phase=0.0, amp=.36, facing_right=False, arms_back=0.0):
     """Claude (Morpheus) o Lucas (Neo) de perfil, caminando hacia la izquierda. Dibujado a 4x y reducido."""
     st = HERO_STYLE[kind]
@@ -3096,6 +3108,10 @@ def hero(kind, H_, phase=0.0, amp=.36, facing_right=False, arms_back=0.0):
         _poly(d, foot, bc)
         d.line([(ax - .12 * Hs, ay + .045 * Hs + toe), (ax + .04 * Hs, ay + .045 * Hs)], fill=(58, 58, 60), width=int(.016 * Hs))
         d.line([(ax - .09 * Hs, ay - .005 * Hs + toe * .6), (ax - .02 * Hs, ay - .028 * Hs)], fill=bh, width=max(1, int(.008 * Hs)))
+        for q in (.3, .62):                                    # correas de la caña
+            sxx, syy = bx0 + (ax - bx0) * q, by0 + (ay - by0) * q
+            d.line([(sxx - .036 * Hs, syy), (sxx + .034 * Hs, syy + .004 * Hs)], fill=dark(bh, .7), width=max(1, int(.007 * Hs)))
+            d.rectangle([sxx - .034 * Hs, syy - .006 * Hs, sxx - .02 * Hs, syy + .008 * Hs], fill=dark((150, 152, 150), shade))
 
     lean = st["lean"]
     XL = lambda f, yf: X(f) - (.52 - yf) * Hs * np.tan(lean)  # el torso se inclina como bloque desde la cadera
@@ -3108,10 +3124,22 @@ def hero(kind, H_, phase=0.0, amp=.36, facing_right=False, arms_back=0.0):
         ex, ey = sx - up_l * np.sin(alpha), sy + up_l * np.cos(alpha)
         beta = (alpha + .3) * (1 - kb) + (-.12) * kb           # el antebrazo baja: manos tomadas en la espalda
         hx_, hy_ = ex - fo_l * np.sin(beta), ey + fo_l * np.cos(beta)
-        _seg(d, (sx, sy), (ex, ey), .085 * Hs, .07 * Hs, col)
-        _seg(d, (ex, ey), (hx_, hy_), .07 * Hs, .06 * Hs, col)
+        _seg(d, (sx, sy), (ex, ey), .112 * Hs, .082 * Hs, col)
+        _seg(d, (ex, ey), (hx_, hy_), .08 * Hs, .06 * Hs, col)
         d.line([(sx - .03 * Hs, sy + .02 * Hs), (ex - .028 * Hs, ey)], fill=hi, width=max(1, int(.01 * Hs)))
-        d.ellipse([hx_ - .028 * Hs, hy_ - .01 * Hs, hx_ + .028 * Hs, hy_ + .05 * Hs], fill=skin_c)   # mano
+        # pliegues del codo, puño de la manga y mano cerrada
+        px_ = lambda f: max(1, int(f * Hs))
+        for q in (-.02, .012):
+            d.line([(ex - .03 * Hs, ey + q * Hs), (ex + .012 * Hs, ey + (q + .014) * Hs)], fill=hi if q < 0 else dark(col, .6), width=px_(.005))
+        d.line([(sx + .034 * Hs, sy + .03 * Hs), (ex + .03 * Hs, ey)], fill=dark(col, .55), width=px_(.01))
+        ux, uy = -np.sin(beta), np.cos(beta)                   # dirección del antebrazo
+        at = lambda al, ac: (hx_ + (ux * al - uy * ac) * Hs, hy_ + (uy * al + ux * ac) * Hs)   # ac < 0: atrás
+        _poly(d, [at(-.018, -.034), at(-.018, .034), at(.006, .034), at(.006, -.034)], dark(col, .7))
+        d.line([at(-.018, -.034), at(-.018, .034)], fill=hi, width=px_(.005))
+        _poly(d, [at(.004, -.022), at(.004, .024), at(.022, .032), at(.046, .03), at(.056, .012), at(.054, -.014), at(.034, -.026)], skin_c)
+        for q in (.026, .038):                                # nudillos
+            d.line([at(q, .03), at(q + .002, .008)], fill=dark(skin_c, .62), width=px_(.004))
+        d.line([at(.014, .006), at(.03, -.004), at(.046, .002)], fill=dark(skin_c, .72), width=px_(.006))   # pulgar
 
     coat, coat_hi = st["coat"], st["coat_hi"]
     a_near = -legs[0][0] * st["arm"]
@@ -3140,8 +3168,8 @@ def hero(kind, H_, phase=0.0, amp=.36, facing_right=False, arms_back=0.0):
     d.line([skirt[0], skirt[3]], fill=dark(coat_hi, .8), width=max(1, int(.01 * Hs)))       # canto de la abertura
     # la pierna que avanza sale por la abertura del tapado
     leg(front, shade[front])
-    torso = [(XL(-.035, .165), Yd(.165)), (XL(.06, .175), Yd(.175)), (XL(.085, .25), Yd(.25)), (XL(.08, .45), Yd(.45)),
-             (XL(-.085, .45), Yd(.45)), (XL(-.1, .3), Yd(.3)), (XL(-.09, .22), Yd(.22))]
+    torso = [(XL(-.04, .16), Yd(.16)), (XL(.06, .162), Yd(.162)), (XL(.096, .195), Yd(.195)), (XL(.104, .27), Yd(.27)),
+             (XL(.082, .45), Yd(.45)), (XL(-.085, .45), Yd(.45)), (XL(-.112, .3), Yd(.3)), (XL(-.106, .215), Yd(.215))]
     _poly(d, torso, coat)
     d.line([(XL(.075, .2), Yd(.2)), (XL(.075, .44), Yd(.44))], fill=dark(coat, .7), width=max(1, int(.016 * Hs)))
     d.line([(XL(.035, .2), Yd(.2)), (XL(.045, .42), Yd(.42))], fill=dark(coat_hi, .55), width=max(1, int(.01 * Hs)))
@@ -3174,11 +3202,17 @@ def hero(kind, H_, phase=0.0, amp=.36, facing_right=False, arms_back=0.0):
     else:
         _poly(d, [(XL(-.04, .16), Yd(.16)), (XL(.05, .15), Yd(.15)), (XL(.06, .2), Yd(.2)), (XL(-.06, .24), Yd(.24))],
               dark(coat, 1.15))
+    # costura de hombro, bolsillo y presillas del tapado
+    thin = max(1, int(.005 * Hs))
+    d.line([(XL(.05, .175), Yd(.175)), (XL(.09, .235), Yd(.235))], fill=dark(coat_hi, .75), width=thin)
+    d.line([(XL(.05, .44), Yd(.44)), (XL(.082, .44), Yd(.44))], fill=dark(coat_hi, .8), width=thin)
+    d.line([(XL(.05, .456), Yd(.456)), (XL(.082, .456), Yd(.456))], fill=dark(coat_hi, .45), width=thin)
     if kind == "morpheus":                                                            # la chispa de Claude en la solapa
         claude_pin(d, XL(-.02, .225), Yd(.225), .026 * Hs)
     neck_x, neck_y = XL(-.01, .165) / S_, Yd(.165) / S_                   # base del cuello (en píxeles finales)
     collar_y = Yd(.12 if st["collar"] == "mao" else .15) / S_
     out = _finish(img, int(Wc / S_), int(img.height / S_)).copy()
+    out = rim_light(out, coat_hi)
     stamp_head(out, kind, neck_x, neck_y, collar_y)
     # recortar abajo para que la suela toque el piso (la imagen termina en la suela)
     a = np.asarray(out)[..., 3] > 0
