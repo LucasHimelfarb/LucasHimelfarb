@@ -3483,7 +3483,7 @@ def claude_spark(size=13):
     return out
 
 
-# Cabezas de los protagonistas: dibujo propio a HR x, con planos de luz (no usan head_patch, pensada para la multitud).
+# Cabezas de los protagonistas: dibujo propio a HR x, con planos de luz.
 HERO_HEAD = {
     "neo": dict(skin=(208, 164, 134), hair=(48, 34, 26), hair_hi=(104, 76, 54), hair_sh=(24, 17, 14), brow=(34, 24, 19),
                 lens=(22, 30, 36), lens_hi=(112, 136, 146), frame=(118, 126, 130)),
