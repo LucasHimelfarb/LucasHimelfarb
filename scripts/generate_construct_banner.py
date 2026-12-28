@@ -366,137 +366,161 @@ BRICKS = [(150, 84, 66), (128, 74, 60), (110, 70, 58), (176, 150, 116), (164, 13
 CANOPY = [(40, 70, 52), (110, 36, 40), (30, 40, 70), (24, 26, 28)]
 
 
+_LAT = np.random.default_rng(1999).random((256, 256))
+
+
+def lat(i, j):
+    """Valor al azar fijo por celda (ladrillo, sillar, ventana)."""
+    return _LAT[np.asarray(i).astype(int) % 256, np.asarray(j).astype(int) % 256]
+
+
+def vnoise(u, v, cu, cv_, k=0):
+    """Ruido suave 0..1 en coordenadas de fachada: sirve igual de frente que en perspectiva."""
+    x, y = u / cu + k * 17.3, v / cv_ + k * 7.7
+    i, j = np.floor(x), np.floor(y); a, b = x - i, y - j; a, b = a * a * (3 - 2 * a), b * b * (3 - 2 * b)
+    return (lat(i, j) * (1 - a) + lat(i + 1, j) * a) * (1 - b) + (lat(i, j + 1) * (1 - a) + lat(i + 1, j + 1) * a) * b
+
+
+class Face:
+    """Color de una cara, con mezclas que se esfuman con la distancia (det: 1 cerca, 0 lejos)."""
+
+    def __init__(self, u, base, det):
+        self.det = np.broadcast_to(np.asarray(det, float), u.shape)
+        self.c = np.broadcast_to(np.asarray(base, float), u.shape + (3,)).copy()
+
+    def mix(self, m, col, a=1.0):
+        w = (m * a * self.det)[..., None]; self.c = self.c * (1 - w) + np.asarray(col, float) * w
+
+    def mul(self, m, k):
+        self.c *= 1 - (m * (1 - np.asarray(k)) * self.det)[..., None]
+
+
+def bevel(x, y, x0, x1, y0, y1, e):
+    """Luz de un tablero en relieve hundido: sombra arriba y a la izquierda, luz abajo y a la derecha. (y crece hacia arriba)"""
+    ins = (x >= x0) & (x < x1) & (y >= y0) & (y < y1); dark = ins & ((x < x0 + e) | (y > y1 - e)); light = ins & ~dark & ((x > x1 - e) | (y < y0 + e))
+    return ins, dark, light
+
+
+def fire_escape(u, v, d):
+    """Escalera de incendios: plataformas, barandas y tramos; un cuerpo de dos vanos cada cuatro. Devuelve (hierro, canto iluminado)."""
+    rr, t = (v - G_FLOOR) % FLOOR_H, u - (np.floor(u / (BAY * 4)) * BAY * 4 + BAY)
+    on = (v > G_FLOOR + 2) & (t >= -.4) & (t < 2 * BAY + .4) & (d > 14)
+    plat = (rr >= 3) & (rr < 3.9); brace = (np.abs((3 - rr) - np.minimum(np.abs(t - 1.5), np.abs(t - 2 * BAY + 1.5)) * .9) < .22) & (rr < 3) & (rr > .4)
+    top = (rr >= 10.9) & (rr < 11.4); mid = (rr >= 7.4) & (rr < 7.65); bal = ((t % 1.5) < .24) & (rr >= 3.9) & (rr < 11); post = ((t % 11.8) < .5) & (rr >= 3.9) & (rr < 11.9)
+    s = (rr - 4) - (t - 4) * (FLOOR_H / 24); run = (t > 4) & (t < 28)
+    string = run & ((np.abs(s) < .28) | (np.abs(s - 2.1) < .28)); tread = run & (s > 0) & (s < 2.1) & (((t - 4) % 1.25) < .26); hand = run & (np.abs(s - 6.4) < .16)
+    iron = on & (plat | brace | top | mid | bal | post | string | tread | hand)
+    return iron, on & ((plat & (rr > 3.65)) | (rr > 11.2) & top | run & (np.abs(s - 2.28) < .1))
+
+
 def facade(u, v, hb, base, aw, det, bid, kind="shop", corner_edge=False, width=None):
-    """Fachada de un barrio de Nueva York de los 2000, a escala real, común a toda la ciudad.
+    """Fachada de un barrio de Nueva York de los 90, a escala real, común a toda la ciudad.
 
     u: posición horizontal sobre la cara, v: altura sobre el piso, hb: altura del edificio.
-    Cada edificio (bid) elige material y detalles con un hash estable: piedra caliza clara (la mayoría),
-    ladrillo rojo/marrón u ocre con hiladas, o hierro fundido estilo SoHo. Planta baja de comercio
-    (cartel sin letras, vidriera, puerta, toldo) o de hall (marquesina, puerta iluminada, número).
-    Pisos con ventanas de guillotina, dinteles, alféizares, cortinas, aires acondicionados de ventana,
-    molduras, escaleras de incendio en los de ladrillo y cornisa con dentículos.
+    Cada edificio (bid) elige material y detalles con un hash estable: sillares de caliza (la mayoría), ladrillo rojo u
+    ocre con hiladas, o hierro fundido estilo SoHo. Luz de arriba a la izquierda: vanos hundidos, salientes que arrojan
+    sombra, hollín bajo las cornisas y chorreado bajo los alféizares.
     """
     hsh = stable_hash(bid)
     mat = ["stone", "stone", "stone", "brick", "brick", "tan", "iron"][hsh % 7]
-    det = np.asarray(det, float)
-    det = det if det.ndim == 3 else np.broadcast_to(det, u.shape)[..., None]
-    if mat == "brick":
-        base = np.array(BRICKS[hsh % 3], float) * (np.asarray(base, float).mean() / 200)
-    elif mat == "tan":
-        base = np.array(BRICKS[3 + hsh % 2], float) * (np.asarray(base, float).mean() / 200)
-    elif mat == "iron":
-        base = np.array([214, 208, 192], float) * (np.asarray(base, float).mean() / 200)
-    base = np.asarray(base, float)
-    c = np.broadcast_to(base, u.shape + (3,)).copy()
-    trim = np.array([212, 208, 198]) * (base.mean() / 190) if mat in ("brick", "tan") else base * 1.1
-    up = v >= G_FLOOR
-    d = hb - v
-    rr = (v - G_FLOOR) % FLOOR_H                               # altura dentro del piso
-    fl = np.floor((v - G_FLOOR) / FLOOR_H)
-    bx = u % BAY
-    bay = np.floor(u / BAY)
-    # material
+    tone = np.asarray(base, float).mean() / 200
+    base = np.array(BRICKS[hsh % 3] if mat == "brick" else BRICKS[3 + hsh % 2] if mat == "tan" else (208, 203, 188), float) * tone if mat != "stone" else np.asarray(base, float)
+    trim = np.array([202, 197, 184]) * (base.mean() / 170 if mat in ("brick", "tan") else tone); trim = np.minimum(trim, 214)
+    f = Face(u, base, det); D = f.det; near_ = np.clip(D * 2.2 - 1.2, 0, 1)                       # lo más fino, sólo de cerca
+    d = hb - v; up = v >= G_FLOOR
+    rr, fl = (v - G_FLOOR) % FLOOR_H, np.floor((v - G_FLOOR) / FLOOR_H); bx, bay = u % BAY, np.floor(u / BAY)
     if mat in ("brick", "tan"):
-        course = (v % 2.6) < .55
-        joint = ((u + (np.floor(v / 2.6) % 2) * 3) % 6) < .5
-        c = np.where(((course | joint) & up)[..., None], c * (1 - det * .25) + det * .25 * 205, c)
-        c = c + (((np.floor(u / 6) * 7 + np.floor(v / 2.6) * 3) % 5)[..., None] - 2) * 2.5 * det   # ladrillos desparejos
-    elif mat == "iron":
-        col_ = up & (bx < 2.4)                                # columnas de hierro entre ventanales
-        c = np.where(col_[..., None], c * .9, c)
-    c = np.where((up & (rr < 1.2))[..., None], c * (1 - det) + trim * .94 * det, c)                 # moldura de piso
-    # ventanas
-    w0, w1 = (3.0, 15.0) if mat == "iron" else (4.5, 13.5)
-    h0, h1 = 6.0, (22.0 if mat == "iron" else 20.0)
-    win = up & (bx >= w0) & (bx < w1) & (rr >= h0) & (rr < h1) & (d > 10)
-    wid = (fl * 31 + bay * 17 + hsh) % 23
-    glass = np.zeros(u.shape + (3,)) + (44, 54, 60)
-    glass = glass + ((rr - h0) / (h1 - h0))[..., None] * -10 + ((bx - w0) < 2)[..., None] * 14   # reflejo
-    curtain = (wid % 5 == 1) & (rr > (h0 + h1) / 2)
-    glass = np.where(curtain[..., None], [196, 186, 164], glass)
-    blinds = (wid % 7 == 3) & ((rr % 1.5) < .6)
-    glass = np.where(blinds[..., None], [176, 176, 170], glass)
-    lit = wid == 11
-    glass = np.where(lit[..., None], [206, 196, 150], glass)
-    sash = (np.abs(rr - (h0 + h1) / 2) < .55) | ((bx - w0) < .6) | ((w1 - bx) < .6)            # marco de guillotina
-    glass = np.where(sash[..., None], [222, 222, 214], glass)
-    c = np.where(win[..., None], c * (1 - det) + glass * det, c)
-    lint = up & (bx >= w0 - 1) & (bx < w1 + 1) & (rr >= h1) & (rr < h1 + 2.2) & (d > 10)
-    sill = up & (bx >= w0 - 1.2) & (bx < w1 + 1.2) & (rr >= h0 - 1.6) & (rr < h0) & (d > 10)
-    c = np.where((lint | sill)[..., None], c * (1 - det) + trim * det, c)
-    # volumen: la ventana está hundida (sombra del dintel y de la jamba) y las salientes arrojan sombra
-    deep = win & ((rr > h1 - 2.0) | (bx < w0 + 1.1))
-    c = np.where(deep[..., None], c * (1 - .5 * det), c)
-    c = np.where((win & (rr < h0 + .7))[..., None], c * (1 - .25 * det) + 40 * det, c)
-    lit_ = (lint & (rr >= h1 + 1.6)) | (sill & (rr >= h0 - .5))
-    c = np.where(lit_[..., None], c + 16 * det, c)
-    drop = up & (d > 10) & (bx >= w0 - .6) & (bx < w1 + 1.8) & (rr >= h0 - 3.0) & (rr < h0 - 1.6)
-    c = np.where(drop[..., None], c * (1 - .3 * det), c)
-    stain = up & (d > 10) & (bx >= w0 + 1) & (bx < w1 - 1) & (rr >= 1.2) & (rr < h0 - 3.0) & (((bx * 2.3 + wid) % 3.1) < 1.3)
-    c = np.where(stain[..., None], c * (1 - .1 * det), c)
-    c = np.where((up & (rr >= FLOOR_H - 1.2) & ~win)[..., None], c * (1 - .26 * det), c)          # bajo la moldura de piso
-    pier = up & ((bx < 1.0) | (bx >= BAY - 1.6)) & (d > 5)                                        # pilastras entre vanos
-    c = np.where((pier & (bx < 1.0))[..., None], c * (1 + .07 * det), c)
-    c = np.where((pier & (bx >= BAY - 1.6) & (bx < BAY - .8))[..., None], c * (1 - .16 * det), c)
-    ac = win & (wid % 6 == 2) & (bx >= w0 + 1.5) & (bx < w1 - 1.5) & (rr < h0 + 4)                 # aire acondicionado
-    c = np.where(ac[..., None], c * (1 - det) + np.array([150, 152, 150]) * det, c)
-    c = np.where((ac & ((bx % 1.2) < .4))[..., None], c - 26 * det, c)
-    # escaleras de incendio (ladrillo), dos vanos por edificio y por cada 4 vanos en las caras largas
-    if mat in ("brick", "tan"):
-        fe_b = np.floor(u / (BAY * 4)) * BAY * 4 + BAY
-        t_ = u - fe_b
-        in_fe = up & (t_ >= 0) & (t_ < 2 * BAY) & (d > 14) & (v > G_FLOOR + 4)
-        plat = in_fe & (rr >= 3) & (rr < 4.4)
-        rail = in_fe & (((rr >= 11) & (rr < 11.8)) | (((t_ % 2.2) < .5) & (rr >= 4.4) & (rr < 11)))
-        lad = in_fe & (np.abs((rr - 4) - (t_ - 4) * (FLOOR_H / 24)) < .9) & (t_ > 4) & (t_ < 28)
-        fe = plat | rail | lad
-        c = np.where(fe[..., None], c * (1 - det * .9) + np.array([28, 30, 32]) * det * .9, c)
-    # planta baja
-    gf = v < G_FLOOR
-    e = u % 40
-    if kind == "lobby":
-        ston = np.array([206, 202, 192]) * (base.mean() / 190 if mat == "stone" else 1)
-        c = np.where(gf[..., None], c * (1 - det) + ston * det, c)
-        c = np.where((gf & ((v % 4) < .7))[..., None], c - 14 * det, c)                             # sillares
-        door = gf & (e > 13) & (e < 27) & (v < 19)
-        dc = np.where(((e > 14) & (e < 26) & (v < 18))[..., None], [214, 196, 140], [36, 40, 38])
-        dc = np.where(((np.abs(e - 20) < .5) & (v < 18))[..., None], [90, 80, 60], dc)
-        c = np.where(door[..., None], c * (1 - det) + dc * det, c)
-        tran = gf & (e > 14) & (e < 26) & (v >= 19.5) & (v < 23)                                     # banderola
-        c = np.where(tran[..., None], c * (1 - det) + np.array([196, 186, 140]) * det, c)
-        can = gf & (e > 9) & (e < 31) & (v >= 24) & (v < 27.5)                                       # marquesina
-        c = np.where(can[..., None], c * (1 - det) + np.array(CANOPY[hsh % 4]) * det, c)
-        num = gf & (e > 30) & (e < 33) & (v > 12) & (v < 15)                                         # número
-        c = np.where(num[..., None], c * (1 - det) + np.array([226, 210, 150]) * det, c)
+        rh, bl = .84, 2.5; r_ = np.floor(v / rh); uo = u + (r_ % 2) * bl / 2; h_ = lat(r_, np.floor(uo / bl))
+        f.mul(up * near_, .8 + .32 * h_); f.mul((up & (h_ > .9)) * near_, .74)
+        mort = up & (((v % rh) < .17) | ((uo % bl) < .17)); f.mix(mort * near_, base * .5 + 62, .62); f.mul((up & ((v % rh) > rh - .16) & ~mort) * near_, 1.14)
+    elif mat == "stone":
+        rh, bl = FLOOR_H / 6, BAY / 2; r_ = np.floor((v - G_FLOOR) / rh); uo = u + (r_ % 2) * bl / 2
+        f.mul(up, .93 + .11 * lat(r_ + 40, np.floor(uo / bl))); q, w = (v - G_FLOOR) % rh, uo % bl
+        f.mul((up & ((q < .22) | (w < .2))) * (.3 + .7 * near_), .7); f.mul((up & (((q > .22) & (q < .45)) | ((w > .2) & (w < .4)))) * near_, 1.07)
     else:
-        sign = gf & (v >= 24) & (v < 31)                                                             # marquesina de cartel
-        sc = np.array(CANOPY[(hsh // 3) % 4]) + 10
-        c = np.where(sign[..., None], c * (1 - det) + sc * det, c)
-        glyph = sign & (v >= 26) & (v < 29) & (e > 6) & (e < 34) & (((e * 1.7 + hsh) % 3.4) < 1.6)   # (sin letras legibles)
-        c = np.where(glyph[..., None], c * (1 - det) + np.array([226, 220, 196]) * det, c)
-        frame = gf & (v < 24)
-        fc = np.where(((v > 2) & (v < 22.5) & (e > 2) & (e < 38))[..., None], [64, 86, 80], [40, 46, 44])
-        fc = np.where(((v > 2) & (v < 22.5) & ((e % 9) < .7) & (e > 2) & (e < 38))[..., None], [40, 46, 44], fc)
-        fc = np.where(((e > 16) & (e < 24) & (v < 20))[..., None], [30, 36, 34], fc)                # puerta
-        fc = np.where(((v > 12) & (v < 21) & (e > 4) & (e < 15) & ((u * 3 + v) % 7 < 1.2))[..., None], [190, 196, 180], fc)  # reflejo
-        c = np.where(frame[..., None], c * (1 - det) + fc * det, c)
+        col = up & (bx < 2.6); f.mul(col, np.interp(bx, [0, .5, 1.2, 2, 2.6], [.86, 1.16, 1.04, .8, .62])); f.mul(col & (np.abs((bx - 1.3) % .8 - .4) < .12), .84)
+        cap = up & (bx < 3) & (rr > 22) & (rr < 24); f.mix(cap, trim * np.where(rr > 23.4, 1.1, .92)[..., None])
+    grime = vnoise(u, v, 9, 14, 1) * .6 + vnoise(u, v, 2.4, 4, 2) * .4; f.mul(up, .9 + .17 * grime)
+    streak = np.clip(vnoise(u, v, 1.1, 60, 3) - .5, 0, 1)
+    if mat != "iron":                                                                             # pilastras entre vanos
+        f.mul(up & (bx < .5), 1.09); f.mul(up & (bx >= BAY - 1.2) & (bx < BAY - .5), .85)
+    # moldura de piso en tres cuerpos, y su sombra
+    f.mix(up & (rr < 1.5), trim * np.interp(rr, [0, .3, .35, .9, .95, 1.4, 1.5], [.68, .74, .96, 1.0, .86, 1.12, 1.12])[..., None]); f.mul(up & (rr > FLOOR_H - 2.2), np.interp(rr, [FLOOR_H - 2.2, FLOOR_H], [1, .66]))
+    # ventanas de guillotina
+    w0, w1 = (3.0, 15.0) if mat == "iron" else (4.5, 13.5); h0, h1 = 6.0, (22.0 if mat == "iron" else 20.0)
+    ok = up & (d > 10); in_u, s, t = (bx >= w0) & (bx < w1), (bx - w0) / (w1 - w0), (rr - h0) / (h1 - h0)
+    win = ok & in_u & (rr >= h0) & (rr < h1); wid = (fl * 31 + bay * 17 + hsh) % 23
+    if bid == ("f", 4):                                                                           # dos ventanas iguales, con luz: el déjà vu
+        wid = np.where((fl == 0) & ((bay == 0) | (bay == 1)), 11, wid)
+    if mat in ("stone", "iron"):                                                                  # marco de piedra moldurado
+        ar = ok & (bx >= w0 - 1) & (bx < w1 + 1) & (rr >= h0) & (rr < h1) & ~win
+        f.mix(ar, trim * np.where(bx < w0, np.interp(bx, [w0 - 1, w0 - .7, w0], [1.12, 1.02, .9]), np.interp(bx, [w1, w1 + .7, w1 + 1], [1.04, .9, .66]))[..., None])
+    gl = np.array([25, 32, 36.]) + (np.clip(t, 0, 1) ** 1.6)[..., None] * np.array([66, 80, 82.])
+    skyline = .32 + .3 * lat(np.floor(u / 2.3), wid); gl = gl * np.where(t < skyline, .74, 1)[..., None]
+    diag = (s + t * .8 + wid * .13) % 1.3; gl = gl + (((diag > .3) & (diag < .42)) | ((diag > .47) & (diag < .5)))[..., None] * np.array([26, 32, 32.])
+    fold = .8 + .2 * np.sin(bx * 8.5 + wid)
+    warm = (wid == 11); gl = np.where(warm[..., None], np.array([206, 168, 108.]) * np.interp(t, [0, .5, .9, 1], [.62, .9, 1.12, .9])[..., None] * (1 - .25 * np.abs(s - .5))[..., None], gl)
+    dr = ((wid % 5 == 1) | warm) & (np.abs(s - .5) > .27 + .12 * (1 - t)); gl = np.where(dr[..., None], np.array([168, 160, 140.]) * (fold * (.72 + .2 * t))[..., None], gl)
+    drop = .9 - .5 * lat(wid, 7); sh_on = (wid % 7 == 3); gl = np.where((sh_on & (t > drop))[..., None], np.array([164, 156, 132.]) * (.86 + .12 * t)[..., None], gl); gl = np.where((sh_on & (np.abs(t - drop) < .02))[..., None], [104, 98, 82], gl)
+    bl_ = (wid % 7 == 5) & (t > .12); gl = np.where(bl_[..., None], np.where((rr % .8 < .3)[..., None], [70, 74, 72], [146, 148, 140]), gl)
+    pl = (wid % 9 == 4) & (t < .1 + .3 * vnoise(u, v, .8, .8, 5)); gl = np.where(pl[..., None], np.array([58, 80, 52.]) * (.7 + .7 * vnoise(u, v, .5, .5, 6))[..., None], gl)
+    fr_c = np.array([(196, 194, 182), (54, 66, 60), (92, 66, 52)][(hsh // 7) % 3 if mat != "iron" else 1], float) * min(1, tone * 1.05)
+    a_, b_ = bx - w0, w1 - bx; me = np.abs(rr - (h0 + h1) / 2)
+    frame = (a_ < .62) | (b_ < .62) | (h1 - rr < .6) | (rr - h0 < .75) | (me < .38)
+    munt = (np.abs(s - .5) < .014) & (hsh % 2 == 0)
+    gl = np.where(munt[..., None], fr_c * .84, gl); gl = np.where(frame[..., None], fr_c * np.where((a_ < .16) | ((me < .38) & (rr < (h0 + h1) / 2 - .2)) | (b_ < .62) & (b_ > .46), .62, 1.0)[..., None], gl)
+    gl = gl * np.where((rr > (h0 + h1) / 2 - 1) & (rr < (h0 + h1) / 2 - .38) & ~frame, .7, 1)[..., None]                                       # la hoja de arriba asoma sobre la de abajo
+    gl = gl * (np.interp(h1 - rr, [0, 1.3, 2.2], [.36, .62, 1]) * np.interp(a_, [0, .8, 1.5], [.5, .72, 1]))[..., None]                           # derrame en sombra
+    f.mix(win, gl)
+    # dintel, alféizar, chorreado
+    lin = ok & (bx >= w0 - 1.1) & (bx < w1 + 1.1) & (rr >= h1) & (rr < h1 + 2.3); f.mix(lin, trim * np.interp(rr, [h1, h1 + .3, h1 + 1.7, h1 + 1.8, h1 + 2.3], [.78, .96, 1.02, 1.16, 1.16])[..., None])
+    key = lin & (np.abs(s - .5) < .07 + .02 * (rr - h1)); f.mul(key, 1.1); f.mul(lin & (np.abs(np.abs(s - .5) - .08 - .02 * (rr - h1)) < .012), .66)
+    sil = ok & (bx >= w0 - 1.3) & (bx < w1 + 1.3) & (rr >= h0 - 1.4) & (rr < h0); f.mix(sil, trim * np.interp(rr, [h0 - 1.4, h0 - 1.1, h0 - .5, h0 - .4, h0], [.7, .9, .98, 1.18, 1.2])[..., None])
+    un = ok & (bx >= w0 - .9) & (bx < w1 + 1.9) & (rr < h0 - 1.4) & (rr >= 1.5); f.mul(un, np.interp(rr, [h0 - 4, h0 - 2.6, h0 - 1.4], [1, .82, .58])); f.mul(ok & in_u & (rr < h0 - 1.4), 1 - .5 * streak)
+    f.mul(ok & (bx >= w1 + 1.1) & (bx < w1 + 2) & (rr > h1 - .8) & (rr < h1 + 1.6), .8)
+    # aire acondicionado de ventana
+    ac = ok & (wid % 6 == 2) & (bx >= w0 + 1.6) & (bx < w1 - 1.6) & (rr >= h0 - .5) & (rr < h0 + 4.4); f.mix(ac, np.array([142, 144, 138]) * np.interp(rr, [h0 - .5, h0 + .2, h0 + 3.9, h0 + 4, h0 + 4.4], [.6, .86, .98, 1.26, 1.26])[..., None])
+    f.mul(ac & (rr > h0 + .5) & (rr < h0 + 3.5) & (bx > w0 + 2.2) & (bx < w1 - 2.2) & ((bx % .5) < .22), .5); f.mul(ok & (wid % 6 == 2) & (bx >= w0 + 2.2) & (bx < w1 - .8) & (rr >= h0 - 2.6) & (rr < h0 - .5), .6)
+    if mat in ("brick", "tan"):                                                                   # la sombra cae hacia abajo y a la derecha
+        sd, _ = fire_escape(u - .9, v + 1.3, d - 1.3); f.mul(sd & up, .66); ir, hi = fire_escape(u, v, d); f.mix(ir, [30, 34, 35], .96); f.mix(hi, [92, 100, 98])
+    gf, e = v < G_FLOOR, u % 40
+    if kind == "lobby":
+        ston = np.array([198, 194, 182]) * tone; g = v % 4.4; blk = lat(np.floor(v / 4.4) + 90, np.floor((u + (np.floor(v / 4.4) % 2) * 5) / 10))
+        f.mix(gf, ston); f.mul(gf, (.92 + .12 * blk) * (.92 + .14 * grime)); f.mul(gf & (g < .5), .58); f.mul(gf & (g >= .5) & (g < .85), 1.1); f.mul(gf & (v < 2.4), .6)
+        x = np.abs(e - 20); f.mix(gf & (x < 8) & (v < 23.6), ston * np.where(e < 20, 1.12, .82)[..., None])
+        o = gf & (x < 6.8) & (v < 22.8); inn = np.array([222, 184, 122.]) * np.interp(v, [0, 8, 18, 22.8], [.42, .72, 1.06, .9])[..., None] * (1 - .05 * x)[..., None]
+        bar = (x > 6.2) | (x < .42) | (np.abs(v - 18) < .5) | (v < 1.8) | ((v > 18) & (np.abs(x - 3.2) < .2)); inn = np.where(bar[..., None], np.array([84, 66, 42.]) * np.where(e < 14, .7, 1)[..., None], inn); inn = np.where(((np.abs(x - 1.1) < .22) & (v > 7) & (v < 12))[..., None], [226, 198, 130], inn)
+        f.mix(o, inn); f.mul(o & (v > 20.6), .66)
+        for q in (10, 30):                                                                        # apliques
+            f.mix(gf & True, [255, 214, 146], .42 * np.exp(-(((e - q) / 3.2) ** 2 + ((v - 15) / 4.6) ** 2))); f.mix(gf & (np.abs(e - q) < .8) & (v > 13) & (v < 16.6), [250, 226, 170]); f.mix(gf & (np.abs(e - q) < 1) & ((np.abs(v - 12.8) < .3) | (np.abs(v - 16.8) < .3)), [34, 34, 32])
+        can = gf & (x < 11) & (v >= 23.8) & (v < 27.4); f.mix(can, np.array(CANOPY[hsh % 4]) * np.interp(v, [23.8, 27.4], [.8, 1.35])[..., None]); f.mix(can & ((v < 24.4) | (v > 26.9)), [172, 146, 90]); f.mul(gf & (x < 11.5) & (v >= 21) & (v < 23.8), .64)
+        f.mix(gf & (v > 30.2), trim * np.where(v > 31.3, 1.12, .84)[..., None])
+    else:
+        f.mix(gf, np.array([70, 74, 70]) * tone); sc = np.array(CANOPY[(hsh // 3) % 4], float) + 8
+        sg = gf & (v >= 24.4) & (v < 31); f.mix(sg, sc * np.interp(v, [24.4, 25, 31], [.7, .95, 1.25])[..., None]); f.mix(sg & (np.abs(np.abs(v - 27.7) - 2.6) < .18), [168, 150, 104]); f.mix(gf & (v >= 31), trim * .96)
+        gly = sg & (np.abs(v - 27.7) < 1.35) & (e > 8) & (e < 32) & ((e % 2.2) < 1.5) & (lat(np.floor(e / 2.2), hsh) > .16); f.mix(gly, [206, 196, 164], .9); f.mul(gly & (lat(np.floor(e / .7), np.floor(v / .8)) > .66), .4)
+        for q in (10, 20, 30):
+            f.mix(sg, [255, 224, 164], .3 * np.exp(-(((e - q) / 3) ** 2 + ((v - 30) / 3) ** 2)))
+        sw = gf & (v >= 3) & (v < 22.6) & (e > 2) & (e < 38); it = v < 4.4 + 6.5 * lat(np.floor(e / 1.7), hsh + 5)
+        inn = np.array([196, 158, 104.]) * np.interp(v, [3, 9, 19, 22.6], [.34, .55, 1.0, .7])[..., None] * (.8 + .3 * lat(np.floor(e / 13), hsh))[..., None]
+        inn = np.where((it & (v < 13))[..., None], np.array([92, 70, 56.]) * (.5 + .9 * lat(np.floor(e / 1.7), hsh + 9))[..., None], inn); dg = (e * .9 + v * .6) % 13; inn = inn + (((dg < 1.3) | ((dg > 1.9) & (dg < 2.3))))[..., None] * 26
+        f.mix(sw, inn); f.mix(sw & ((np.abs(e - 9) < .3) | (np.abs(e - 31) < .3) | (e < 2.7) | (e > 37.3) | (v < 3.6)), [34, 40, 38])
+        dd = gf & (e > 16) & (e < 24) & (v < 22.6); f.mix(dd, np.array([28, 32, 31])); f.mix(gf & (e > 17.4) & (e < 22.6) & (v > 4) & (v < 18), np.array([150, 124, 84]) * np.interp(v, [4, 18], [.5, .95])[..., None]); f.mix(gf & (np.abs(e - 22) < .25) & (v > 8) & (v < 11), [190, 176, 130])
+        f.mul(gf & (v < 3), np.where(np.abs((e % 9) - 4.5) > 4, .6, .86)); f.mul(gf & (v > 20.6) & (v < 24.4), .62)
         if aw is not None:
-            band = gf & (v >= 18) & (v < 24) & (e > 1) & (e < 39)
-            stripe = (np.floor(u / 3) % 2)[..., None]
-            c = np.where(band[..., None], c * (1 - det) + (np.asarray(aw) * (.85 + .3 * stripe)) * det, c)
-    # cornisa con dentículos
-    cor = (d < 5) & (d >= 0)
-    c = np.where(cor[..., None], c * (1 - det) + trim * 1.08 * det, c)
-    c = np.where((cor & (d > 1.5) & (d < 2.8) & ((u % 2.4) < 1.1))[..., None], c - 30 * det, c)
+            k = np.floor(u / 2.6) % 2; edge = 17.6 + .55 * np.abs(np.sin(u / 2.6 * np.pi)); b = gf & (v >= edge) & (v < 24.4) & (e > 1) & (e < 39)
+            f.mix(b, np.where(k[..., None] > 0, np.asarray(aw, float) * .8, np.array([196, 190, 170.])) * np.interp(v, [17.6, 19, 19.1, 24.4], [.62, .7, .8, 1.16])[..., None]); f.mul(gf & (v < edge) & (v > 13) & (e > 1) & (e < 39), np.interp(v, [13, 17.6], [1, .55]))
+    # cornisa con dentículos, y el hollín que deja debajo
+    cor = (d < 6) & (d >= 0); f.mix(cor, trim * np.interp(d, [0, .8, .9, 2.4, 2.5, 4.4, 4.5, 6], [1.2, 1.16, .94, 1.0, .62, .7, .98, .9])[..., None]); f.mix(cor & (d > 2.5) & (d < 4.3) & ((u % 1.9) < 1.05), trim * 1.08); f.mul((d >= 6) & (d < 11), np.interp(d, [6, 11], [.56, 1]))
+    c = f.c
     if kind == "billboard_led":
-        c = led_frame(c, u, v, det)
+        c = led_frame(c, u, v, D[..., None])
     elif kind.startswith("billboard"):
-        design = {"billboard_soda": 0, "billboard_rabbit": 1, "billboard_fashion": 2}.get(kind, hsh % 3)
-        c = billboard(c, u, v, det, design, width)
+        c = billboard(c, u, v, D[..., None], {"billboard_soda": 0, "billboard_rabbit": 1, "billboard_fashion": 2}.get(kind, hsh % 3), width)
     elif kind == "grand":
-        c = grand_entrance(c, u, v, det, base, width)
+        c = grand_entrance(c, u, v, D[..., None], base, width)
     if corner_edge:
-        c = np.where((u < 1.2)[..., None], c + 14, c)   # arista de la esquina
+        c = np.where((u < .7)[..., None], c * 1.12 + 6, c)                                        # arista de la esquina
     return np.clip(c, 0, 255)
 
 
@@ -1419,7 +1443,7 @@ def street_corridor():
             mf = on & (zf >= z0) & (zf < z1) & (hf >= 0) & (hf <= hb)
             if mf.any():
                 u, v = zf - z0, hf
-                det = np.exp(-(zf - Z0) / 900)[..., None]     # el detalle se esfuma con la distancia
+                det = np.exp(-(zf - Z0) / 900)     # el detalle se esfuma con la distancia
                 c = facade(u, v, hb, col * light, aw, det, bid, kind, corner_edge=(z0 == Z0))
                 put(mf, zf, c)
             # cara de frente (plano z = z0, mira a la cámara)
