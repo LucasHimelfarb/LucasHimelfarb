@@ -1079,26 +1079,69 @@ body.append(fog_layer(96, 128, 47, (62, 76, 86), .3, 60, rev=True))
 body.append(flight(11, 1, 25, 10, True, 1))      # auto volador cercano (pasa detrás del personaje)
 
 # ============================================================ 8. azotea en primer plano
-near = np.zeros((H, W)); near_rgb = np.zeros((H, W, 3))
 ROOF = 112
-near[ROOF:, :] = 1
-near_rgb[ROOF:, :] = (7, 10, 14)
-near_rgb[ROOF, :] = (58, 68, 74)            # borde con luz del horizonte
-near_rgb[ROOF + 1, :] = (20, 26, 32)
-for px in range(4, 236, 14):                # baranda
-    near[ROOF - 9:ROOF, px] = 1; near_rgb[ROOF - 9:ROOF, px] = (12, 16, 21)
-near[ROOF - 9, 0:236] = 1; near_rgb[ROOF - 9, 0:236] = (40, 50, 56)
-near[ROOF - 5, 0:236] = 1; near_rgb[ROOF - 5, 0:236] = (15, 20, 26)
-# equipos de aire y antena en la azotea
-near[ROOF - 7:ROOF, 196:212] = 1; near_rgb[ROOF - 7:ROOF, 196:212] = (11, 15, 20)
-near_rgb[ROOF - 7, 196:212] = (46, 56, 62)
-near[ROOF - 26:ROOF, 34] = 1; near_rgb[ROOF - 26:ROOF, 34] = (11, 15, 20)
-for ry in range(ROOF + 4, H, 3):            # charcos que reflejan
-    for rx in range(0, 240, 5):
-        if random.random() < .18:
-            near_rgb[ry, rx:rx + random.randint(2, 6)] = random.choice([(28, 38, 46), (24, 44, 52), (62, 52, 38)])
-body.append(image(rgba(near_rgb, near * 255)))
-body.append(rect(34, ROOF - 27, 1, 1, "#d23a44", ' style="animation:red 1.8s infinite steps(1)"'))
+ROOF_R = 4
+
+
+def rooftop():
+    """Azotea mojada: losa, cordón de hormigón, baranda de caño, equipos de aire, conductos y un mástil."""
+    K = 2; k = ROOF_R * K; T0 = 80; im = Image.new("RGBA", (W * k, (H - T0) * k), (0, 0, 0, 0)); d = ImageDraw.Draw(im); r_ = random.Random(404)
+    B = lambda x0, y0, x1, y1, c: d.rectangle([x0 * k, (y0 - T0) * k, max(x0 * k, x1 * k - 1), max((y0 - T0) * k, (y1 - T0) * k - 1)], fill=c)
+    L = lambda p, c, w=.25: d.line([(x * k, (y - T0) * k) for x, y in p], fill=c, width=max(1, round(w * k)))
+    rail, hi, dk = (17, 22, 28), (72, 86, 94), (8, 11, 15)
+    # mástil reticulado con antenas y tensores
+    L([(33.2, 112), (33.8, 86)], rail, .3); L([(35.4, 112), (34.8, 86)], (12, 16, 21), .3); L([(34.3, 86), (34.3, 82)], rail, .25)
+    for i in range(10):
+        y = 111 - i * 2.5; t = i / 10; a, b = 33.2 + .6 * t, 35.4 - .6 * t; L([(a, y), (b, y - 2.5)], rail, .18); L([(b, y), (a, y - 2.5)], (13, 17, 22), .18)
+    for y, w_ in ((88, 2.6), (90.4, 3.4), (92.8, 2)):
+        L([(34.3 - w_, y), (34.3 + w_, y)], rail, .22); L([(34.3 - w_, y - .12), (34.3 + w_, y - .12)], (48, 59, 66), .1)
+    d.pieslice([(35 * k), (96 - T0) * k, 39.4 * k, (100.4 - T0) * k], 120, 300, fill=(26, 33, 40)); L([(35.2, 98.2), (39.4, 97.4)], rail, .25)
+    L([(34.3, 88), (18, 112)], (15, 19, 24), .12); L([(34.3, 88), (52, 112)], (15, 19, 24), .12)
+    # baranda: caños redondos con brillo arriba
+    for i, x in enumerate(range(4, 236, 14)):
+        B(x - .35, 103, x + .35, 112, rail); B(x - .35, 103, x - .1, 112, (44, 54, 61)); B(x - .9, 111.3, x + .9, 112, (28, 35, 42))
+    for y, c in ((103, .85), (106, .5), (109, .5)):
+        B(0, y, 236, y + c, rail); B(0, y, 236, y + .25, hi if y == 103 else (46, 56, 63))
+    # conductos y equipos de aire
+    B(120, 108.6, 176, 110.4, (20, 26, 32)); B(120, 108.6, 176, 108.9, (58, 70, 77))
+    for x in range(124, 176, 9):
+        B(x, 108.3, x + .7, 110.7, (30, 38, 45)); B(x, 110.4, x + .5, 112, dk)
+    for x0, x1, y0 in ((178, 194, 101.6), (197, 214, 100)):
+        B(x0, y0, x1, 111.4, (22, 28, 34)); B(x0 + (x1 - x0) * .66, y0, x1, 111.4, (15, 19, 24)); B(x0, y0, x1, y0 + .35, (92, 106, 112)); B(x0, y0, x0 + .25, 111.4, (56, 67, 74)); B(x0 + .6, 111.4, x1 - .6, 112, dk)
+        for j in range(8):
+            B(x0 + 1, y0 + 1.6 + j * .95, x0 + (x1 - x0) * .6, y0 + 2 + j * .95, (8, 11, 14)); B(x0 + 1, y0 + 2 + j * .95, x0 + (x1 - x0) * .6, y0 + 2.12 + j * .95, (44, 54, 60))
+        cx, cy = x0 + (x1 - x0) * .82, y0 + 4.2; d.ellipse([(cx - 2.2) * k, (cy - 2.2 - T0) * k, (cx + 2.2) * k, (cy + 2.2 - T0) * k], fill=(7, 10, 13), outline=(42, 52, 58))
+        for q in range(4):
+            a = q * np.pi / 2 + .5; L([(cx, cy), (cx + np.cos(a) * 1.9, cy + np.sin(a) * 1.9)], (30, 38, 44), .5)
+        for _ in range(9):
+            x = r_.uniform(x0 + .5, x1 - 1); B(x, y0 + .4, x + .2, y0 + r_.uniform(1, 6), (34, 34, 33))
+    B(60, 107, 63.4, 112, (24, 30, 36)); B(59.4, 106.4, 64, 107.2, (70, 82, 88)); B(60, 107.2, 60.4, 112, (52, 62, 68))                    # ventilación
+    a = np.asarray(im.resize((W * ROOF_R, (H - T0) * ROOF_R), Image.BOX), float).copy(); a[..., 3] = (a[..., 3] > 110) * 255
+    # losa: cordón y piso mojado que refleja las luces de la ciudad en franjas verticales
+    y, x = np.mgrid[0:a.shape[0], 0:a.shape[1]]; y, x = T0 + (y + .5) / ROOF_R, (x + .5) / ROOF_R; n = fbm(a.shape[1], a.shape[0], 611, base=24)
+    fl = y >= ROOF; c = np.full(a.shape[:2] + (3,), (9., 12, 16)) + (n[..., None] - .5) * 9
+    c = np.where((y < ROOF + 1.6)[..., None], np.array([36, 44, 50.]) + (n[..., None] - .5) * 26, c); c = np.where((y < ROOF + .3)[..., None], [94, 108, 114], c); c = np.where(((y >= ROOF + 1.6) & (y < ROOF + 2.1))[..., None], [4, 6, 8], c)
+    c = np.where(((y < ROOF + 1.6) & (x % 23 < .25))[..., None], [12, 15, 19], c)
+    rip = fbm(a.shape[1], a.shape[0], 617, base=40, octaves=3); wet = np.clip((fbm(a.shape[1], a.shape[0], 613, base=9, octaves=3) - .47) * 7, 0, 1) * (y > ROOF + 2.3)
+    c += wet[..., None] * np.array([10, 15, 18])
+    for lx_, col in ((25, (190, 104, 48)), (36, (150, 46, 48)), (66, (180, 100, 48)), (72, (74, 128, 142)), (97, (204, 116, 74)), (103, (176, 118, 58)), (118, (180, 100, 48)), (146, (150, 128, 90)), (192, (140, 60, 72)), (206, (96, 112, 120)), (228, (84, 100, 108))):
+        w_ = 1.3 + (y - ROOF) * .16; c += (np.exp(-((x - lx_ + (rip - .5) * 9) / w_) ** 2) * wet * (.4 + .6 * (rip > .5)) * .62)[..., None] * np.array(col, float)
+    a[fl, :3] = c[fl]; a[fl, 3] = 255
+    a[..., :3] = posterize(a[..., :3], 72, 4)
+    # luz del holograma sobre caños, techos de equipos y agua
+    lum_ = a[..., :3].max(-1); near_h = np.clip(1 - np.abs(x - HOLO_CX) / 96, 0, 1) ** 1.4
+    glow_ = np.where(fl, wet * np.exp(-((x - HOLO_CX + (rip - .5) * 30) / 26) ** 2) * (rip > .46) * .5, np.clip((lum_ - 40) / 60, 0, 1) * .5) * near_h * (a[..., 3] > 0)
+    glow_ = np.where((y >= ROOF) & (y < ROOF + .3), near_h * .7, glow_)
+    return a, np.round(glow_ * 10) / 10, T0
+
+
+roof_, roof_glow, RT0 = rooftop()
+body.append(f'<g transform="translate(0 {RT0}) scale({1 / ROOF_R})">{image(roof_, up=1)}</g>')
+for i, hi in enumerate(SCREENS):
+    k = nid("rf"); screen_keys(k, i)
+    lay = rgba(np.broadcast_to(np.array(hi, float), roof_glow.shape + (3,)), roof_glow * 230)
+    body.append(f'<g opacity="{1 if i == 0 else 0}" style="animation:{k} {CYC}s infinite linear"><g transform="translate(0 {RT0}) scale({1 / ROOF_R})">{image(lay, up=1)}</g></g>')
+body.append(f'<circle cx="34.3" cy="82" r="2.4" fill="url(#rg)" shape-rendering="auto" style="animation:red 1.8s infinite steps(1)"/>' + rect(34, 81.7, .6, .6, "#e8555c", ' style="animation:red 1.8s infinite steps(1)"'))
 
 # ============================================================ 9. el personaje (tu avatar)
 cut = Image.open(ROOT / "assets" / "avatar-cutout.png").convert("RGBA")
