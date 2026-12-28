@@ -1491,106 +1491,8 @@ cm = corr[..., 3] > 0
 reg = near[cy0 * S:cy0 * S + corr.shape[0], GX * S:GX * S + corr.shape[1]]
 reg[cm, :3] = corr[cm, :3]; reg[cm, 3] = 255
 
-# vereda neoyorquina: losas grandes de hormigón, cordón de granito, puertas de sótano de chapa,
-# tapas de servicio, chicles, grietas y un hidrante. Generador aparte para no alterar el resto.
-srng = np.random.default_rng(1212)
-sr = random.Random(1212)
 near[sl(GROUND, H), :, 3] = 255
-SW_ROWS = [GROUND + 3, H]                                               # una sola fila: losas de toda la profundidad
-SLAB = 30                                                               # ancho de losa (~1.5 m)
-grain = srng.normal(0, 1, (H, TW))
-# grano del hormigón a S x: el de siempre (manchas de un píxel lógico) más uno fino
-grainS = np.repeat(np.repeat(grain, S, 0), S, 1) * .65 + np.random.default_rng(1213).normal(0, 1, (H * S, TW * S)) * .7
-SW_OFF = 7                                                              # juntas alineadas: grilla, no ladrillo
-crack_cv = Image.new("L", (TW * S, H * S), 0); crack_d = ImageDraw.Draw(crack_cv)
-for r0, r1 in zip(SW_ROWS, SW_ROWS[1:]):
-    off_ = SW_OFF
-    for sx0 in range(-off_, TW, SLAB):
-        base_c = np.array([186, 186, 178]) + sr.uniform(-12, 10) + np.array([sr.uniform(-3, 3), 0, sr.uniform(-4, 2)])
-        x0_, x1_ = max(0, sx0), min(TW, sx0 + SLAB)
-        if x1_ <= x0_:
-            continue
-        rs, cs = sl(r0, r1), sl(x0_, x1_)
-        nr, nc = rs.stop - rs.start, cs.stop - cs.start
-        blk = np.broadcast_to(base_c, (nr, nc, 3)).copy()
-        blk += grainS[rs, cs, None] * 3.0                               # grano del hormigón
-        vy = np.linspace(0, 1, nr)[:, None, None]
-        blk *= (1.02 - .05 * vy)                                         # leve desgaste hacia el borde
-        near[rs, cs, :3] = blk
-        if sx0 >= 0:                                                    # junta vertical: sombra + borde claro
-            j0 = sx0 * S
-            near[rs, j0:j0 + 2, :3] = (100, 104, 98)
-            near[rs, j0 + 2:j0 + 3, :3] = np.minimum(near[rs, j0 + 2:j0 + 3, :3] + 16, 255)
-        if sr.random() < .22:                                           # grieta
-            cxk, cyk = sr.uniform(x0_ + 3, max(x0_ + 4, x1_ - 3)), r0 + 1
-            prev = None
-            for _ in range(int((r1 - r0) * 1.4)):
-                cyk += sr.uniform(.4, 1); cxk += sr.uniform(-1.1, 1.1)
-                if r0 <= int(cyk) < r1 and x0_ <= int(cxk) < x1_:
-                    pt = (cxk * S, cyk * S)
-                    if prev is not None:
-                        crack_d.line([prev, pt], fill=255, width=1)
-                    prev = pt
-                else:
-                    prev = None
-crk = np.asarray(crack_cv) > 0
-near[crk, :3] = (124, 126, 120)
-# cordón de granito con el borde iluminado y la cuneta en sombra
-near[sl(GROUND, GROUND + 1), :, :3] = (46, 50, 48)
-near[sl(GROUND + 1, GROUND + 2), :, :3] = (214, 214, 206)
-near[GROUND * S + S:GROUND * S + S + 1, :, :3] = (232, 232, 224)       # arista iluminada
-near[sl(GROUND + 2, GROUND + 3), :, :3] = (168, 170, 164) + grainS[sl(GROUND + 2, GROUND + 3), :, None] * 5
-near[(GROUND + 3) * S - 1, :, :3] = (150, 152, 146)                    # canto del cordón contra la vereda
-for gx_ in range(0, TW, 47):
-    near[sl(GROUND + 1, GROUND + 3), gx_ * S:gx_ * S + 1, :3] = (120, 122, 118)
-# chicles y manchas
-for _ in range(90):
-    gx_, gy_ = sr.randrange(0, TW), sr.randrange(GROUND + 4, H)
-    oy_, ox_ = gy_ * S + (gx_ + gy_) % 2, gx_ * S + (gx_ * 7 + gy_) % 2
-    near[oy_:oy_ + 2, ox_:ox_ + 2, :3] = np.array(near[oy_:oy_ + 2, ox_:ox_ + 2, :3]) * .7
-SWY = centers(GROUND + 3, H)[:, None]
-SWX = centers(0, TW)[None, :]
-for _ in range(5):
-    ox_, oy_, rw = sr.randrange(0, TW), sr.randrange(GROUND + 4, GROUND + 12), sr.randrange(4, 9)
-    m_o = ((SWX - ox_ - .5) / rw) ** 2 + ((SWY - oy_ - .5) / (rw * .35)) ** 2 < 1
-    near[sl(GROUND + 3, H), :, :3][m_o] *= .86
-
-
-def diamond_plate(x0, y0, w, h):
-    """Puerta de sótano de chapa diamantada (dos hojas), dibujada a S x."""
-    yy_d, xx_d = np.meshgrid(centers(0, h), centers(0, w), indexing="ij")
-    plate = np.zeros(yy_d.shape + (3,)) + (120, 124, 126)
-    row_ = np.floor(yy_d / 1.2)
-    ph_ = (xx_d + (row_ % 2) * 1.0) % 2.0
-    stud = (np.abs(ph_ - 1.0) + np.abs((yy_d % 1.2) - .6) * 1.6) < .55           # rombos en relieve
-    plate[stud] = (176, 180, 182)
-    plate[stud & (yy_d % 1.2 > .6)] = (90, 94, 96)                               # sombra del relieve
-    e = 1.0 / S
-    plate[np.abs(xx_d - w / 2) < e * 1.1] = (70, 74, 76)                         # junta entre hojas
-    plate[yy_d < e * 2] = (200, 204, 204); plate[yy_d > h - e * 2] = (60, 62, 64)
-    plate[xx_d < e * 2] = (190, 194, 194); plate[xx_d > w - e * 2] = (66, 68, 70)
-    for hx_ in (1.6, w - 2.4):
-        for hy_ in (h / 3, 2 * h / 3):
-            plate[(np.abs(xx_d - hx_) < .7) & (np.abs(yy_d - hy_) < .45)] = (50, 52, 54)   # bisagras
-    near[sl(y0, y0 + h), sl(x0, x0 + w), :3] = plate
-
-
-def manhole(cx_, cy_, rx, ry):
-    yy_m, xx_m = np.meshgrid(centers(0, H), centers(0, TW), indexing="ij")
-    m_ = ((xx_m - cx_ - .5) / rx) ** 2 + ((yy_m - cy_ - .5) / ry) ** 2
-    on_ = yy_m >= GROUND + 3
-    near[(m_ < 1) & on_, :3] = (88, 90, 88)
-    ring = (m_ >= .72) & (m_ < 1) & on_
-    near[ring, :3] = (60, 62, 60)
-    near[(m_ >= .72) & (m_ < .8) & (yy_m < cy_ + .5) & on_, :3] = (120, 122, 118)    # borde iluminado
-    grid_ = (m_ < .66) & ((((xx_m * .9 + yy_m * 2.2) % 1.5) < .42) | (((xx_m * .9 - yy_m * 2.2) % 1.5) < .42)) & on_
-    near[grid_, :3] = (112, 114, 110)
-
-
-diamond_plate(22, H - 12, 22, 9)
-diamond_plate(GX + GW + 22, H - 13, 24, 10)
-manhole(120, GROUND + 7, 6, 2.4)
-
+# suelo: la calzada y nuestra vereda van en rasters propios, a HR x
 def ground_noise(shape, cx_, cy_, seed):
     """Ruido suave 0..1 que empalma en los bordes del tramo. cx_, cy_: tamaño de la mancha en píxeles."""
     h, w = shape; n = max(2, round(w / cx_))
@@ -1710,37 +1612,73 @@ def paint_avenue():
     return g.done(88, 5)
 
 
-# Intersección con una sola perspectiva: la de la calle del fondo. Cada punto del piso se ubica en
-# coordenadas reales de esa calle (X a lo ancho, z en profundidad) y se proyecta igual que allá:
-#   x = GC + X * (y - VPY) / HC,   z = F * HC / (y - VPY)
-#  - la calzada de la calle del fondo sigue cruzando la avenida y nuestra vereda (|X| <= WR);
-#  - sendas para cruzarla en la vereda de enfrente y en la nuestra: rayas a lo largo de la calle;
-#  - sendas para cruzar la avenida a cada lado de la bocacalle (WR < |X| < WC): rayas a lo largo
-#    de la avenida, apiladas en profundidad; la línea divisoria se corta en el cruce.
-xs_all = centers(0, TW)
-XW_END = H + 50                                           # fin de las rayas de nuestra senda (antes de la franja negra)
-for yr in range(GROUND * S, H * S):
-    y_ = (yr + .5) / S                                   # centro de la fila dibujada, en coordenadas lógicas
-    yi = int(np.floor(y_))                               # fila lógica
-    f_ = (y_ - VPY) / HC
-    Xr = (xs_all - GC) / f_                              # posición real a lo ancho de la calle del fondo
-    aX = np.abs(Xr)
-    z_ = F * HC / (y_ - VPY)
-    road = aX <= WR
-    if yi >= GROUND:                                     # nuestra vereda: en coordenadas de suelo (escala del cordón)
-        f_ = (GROUND - VPY) / HC
-        Xr = (xs_all - GC) / f_
-        aX = np.abs(Xr)
-        road = aX <= WR
-        near[yr, road, :3] = (70, 76, 74) + grainS[yr, road, None] * 2.5
-        if GROUND + 2 <= yi < XW_END:
-            stripe = zebra(Xr)
-            near[yr, stripe, :3] = (226, 228, 214) + grainS[yr, stripe, None] * 2.5
-        elif XW_END + 4 <= yi < XW_END + 6:                # línea de detención, separada y a lo ancho de la calle
-            near[yr, aX < WR - .5, :3] = (236, 238, 228)
-        curb = (aX > WR) & (aX <= WR + 2.6)                # cordón de la calle del fondo (ancho: no se corta en diagonal)
-        near[yr, curb, :3] = (200, 202, 196) + grainS[yr, curb, None] * 3
-        near[yr, (aX > WR) & (aX <= WR + .7), :3] = (150, 152, 146)   # canto hacia la calzada
+BAND_ROWS, BAND_H = 3, 16                                # filas por unidad; hasta donde llega el cuadro (y 110 con el zoom)
+
+
+def paint_sidewalk():
+    """Nuestra vereda, en coordenadas de suelo: losas de hormigón fratasado, cordón de granito, grietas, chicles, tapas,
+    hojas al pie de los árboles y la senda que cruza la calle transversal."""
+    g = Ground(GROUND, GROUND + BAND_H, BAND_ROWS, 3); r = random.Random(1212); y0 = GROUND + 3
+    SLAB = 32; OFF = 9                                   # TW es múltiplo: el tramo empalma sin una losa cortada
+    n1, n2, n3 = g.noise(34, 6, 11), g.noise(6, 2, 12), g.noise(.5, .4, 13)
+    j = np.floor((g.x - OFF) / SLAB).astype(int) % (TW // SLAB); u = (g.x - OFF) % SLAB
+    tone = np.random.default_rng(7).uniform(-11, 9, TW // SLAB)[j]; warm = np.random.default_rng(8).uniform(-3, 4, TW // SLAB)[j]
+    d = np.minimum(u, SLAB - u)                          # distancia a la junta: borde liso, después el peinado del fratás
+    k = 1 + .13 * (n1 - .5) + .09 * (n2 - .5) + np.where(d < 1.5, .035, .07 * (n3 - .5) + .012 * np.sin(g.x * 9))
+    rgb = (np.array([180, 180, 171.]) + tone[..., None] + warm[..., None] * np.array([1, .2, -1])) * k[..., None]
+    rgb = rgb * (1 - .3 * np.clip((n1 * .5 + n2 * .5 - .6) * 5, 0, 1))[..., None]                       # manchas viejas
+    rgb = np.where((d < .5)[..., None], np.array([88, 91, 85.]) * (.85 + .3 * n3)[..., None], rgb); rgb = np.where(((u >= .5) & (u < .85))[..., None], rgb * 1.1, rgb)
+    # cordón: cara en sombra, arista gastada, canto de granito con sus juntas
+    gr = np.interp(g.y, [GROUND, GROUND + .5, GROUND + 1.2, GROUND + 1.25, GROUND + 1.7, GROUND + 1.8, GROUND + 2.75, GROUND + 2.8, y0], [34, 58, 104, 214, 220, 176, 168, 96, 104])
+    cb = gr[..., None] * np.array([1, 1, .955]) * (.93 + .1 * n2 + .16 * (n3 - .5))[..., None]
+    jc = np.abs((g.x + 20) % 40 - 20) < .28; cb = np.where((jc & (g.y > GROUND + .4))[..., None], cb * .55, cb)
+    rgb = np.where(g.y[..., None] < y0, cb, rgb)
+    # calle transversal, con su cordón y la senda
+    aX = np.abs(g.x - GC) / ((GROUND - VPY) / HC); Xr = (g.x - GC) / ((GROUND - VPY) / HC); aX = np.broadcast_to(aX, g.shape); Xr = np.broadcast_to(Xr, g.shape)
+    road = aX <= WR; asph = np.array([66, 71, 69.]) * (.92 + .16 * (n1 - .5) + .14 * (n2 - .5) + .16 * (n3 - .5))[..., None]
+    rgb = np.where(road[..., None], asph, rgb)
+    a = ((zebra(Xr) & (g.y >= GROUND + 1.6)) * (.72 + .26 * np.clip((n2 * .65 + n3 * .35 - .26) * 4, 0, 1)))[..., None]; rgb = rgb * (1 - a) + np.array([212, 214, 201.]) * a
+    e = np.interp(aX, [WR, WR + .35, WR + .5, WR + 1.1, WR + 2.4, WR + 2.6], [60, 96, 212, 196, 172, 96])
+    rgb = np.where(((aX > WR) & (aX <= WR + 2.6))[..., None], e[..., None] * np.array([1, 1, .955]) * (.92 + .16 * n3)[..., None], rgb)
+    g.start(rgb); free = lambda x: abs(x - GC) > 68
+    for x0 in (52, 98, 317, 396, 505, 566, 632):          # grietas ramificadas
+        x, y, pts = x0, y0 + r.uniform(0, 2), []
+        while y < GROUND + BAND_H:
+            pts.append((x, y)); x += r.uniform(-1.5, 1.7); y += r.uniform(.5, 1.3)
+        g.line([(a + .22, b) for a, b in pts], (204, 204, 194), .2); g.line(pts, (92, 94, 88), .26)
+        if len(pts) > 5:
+            a, b = pts[4]; g.line([(a, b), (a + 1.8, b + .5), (a + 3, b + 1.5), (a + 5, b + 1.9)], (106, 108, 101), .2)
+    for x, y, rx, ry, q in ((80, 105, 9, 1.7, .82), (345, 104, 7, 1.5, .8), (428, 107, 10, 2, .84), (540, 102.6, 8, 1.4, .84), (597, 106, 6, 1.3, .8), (120, 100, 9, 1.1, .78)):
+        g.tint(x, y, rx, ry, q)
+    for _ in range(170):                                 # chicles pisados
+        x, y = r.uniform(1, TW - 1), r.uniform(y0 + .5, GROUND + BAND_H - .5)
+        if free(x):
+            rx = r.uniform(.2, .5); g.ell(x, y, rx, rx * .42, r.choice([(112, 112, 105), (98, 98, 93), (128, 127, 119), (206, 204, 194)]))
+    g.cover(124, 104, 6.2, 2.3)
+    for x, y in ((300, 101.6), (566, 101.4), (30, 107)):   # llaves de paso
+        g.ell(x, y, 1.7, .66, (70, 72, 69)); g.ell(x, y - .04, 1.35, .5, (118, 120, 114)); g.line([(x - .7, y), (x + .7, y)], (48, 50, 48), .3)
+    x, y, w, h = 380, 102.6, 25, 6.2                     # puerta de sótano de chapa estriada, dos hojas
+    g.poly([(x - .7, y - .3), (x + w + .7, y - .3), (x + w + .7, y + h + .35), (x - .7, y + h + .35)], (70, 73, 72)); g.poly([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], (112, 116, 115))
+    for i in range(int(h / .62)):
+        for q in np.arange(.5 + (i % 2) * .55, w - .3, 1.1):
+            a, b = x + q, y + .4 + i * .62; s = .26 if i % 2 else -.26; g.line([(a - .24, b + s * .5), (a + .24, b - s * .5)], (156, 161, 158), .2)
+    g.line([(x, y + .1), (x + w, y + .1)], (178, 182, 178), .3); g.line([(x + w / 2, y), (x + w / 2, y + h)], (32, 35, 35), .4); g.line([(x + w / 2 + .45, y), (x + w / 2 + .45, y + h)], (160, 165, 162), .2)
+    for q in (w / 2 - 3.4, w / 2 + 2):
+        g.ell(x + q + .7, y + h * .55, 1, .5, (40, 43, 43)); g.line([(x + q, y + h * .5), (x + q + 1.4, y + h * .5)], (178, 182, 178), .3)
+    for q in (.8, w - 1.6):
+        for b in (1.4, 4.4):
+            g.poly([(x + q, y + b), (x + q + .9, y + b), (x + q + .9, y + b + .8), (x + q, y + b + .8)], (58, 62, 62))
+    for tx in OUR_TREES:                                 # sombra del follaje y hojas caídas de plátano
+        g.tint(tx, GROUND + 5, 17, 3.4, .72)
+        for _ in range(34):
+            x, y = tx + r.gauss(0, 13), min(GROUND + BAND_H - 1, y0 + .6 + abs(r.gauss(0, 4))); s = r.uniform(.42, .8); a = r.uniform(0, 6.3)
+            c = r.choice([(136, 108, 58), (112, 84, 46), (150, 126, 74), (92, 88, 52), (84, 62, 40)]); L = lambda q, m=1: (x + s * m * np.cos(a + q), y + s * m * .45 * np.sin(a + q))
+            g.ell(x + .15, y + .16, s * .8, s * .3, (104, 104, 97)); g.poly([L(0), L(.7, .45), L(1.3, .85), L(2.1, .4), L(3.1, .9), L(4.1, .42), L(4.9, .85), L(5.6, .45)], c)
+    for _ in range(26):                                  # colillas
+        x, y = r.uniform(1, TW - 1), r.uniform(y0 + .5, GROUND + BAND_H - 1)
+        if free(x):
+            g.line([(x, y), (x + r.uniform(.5, .8), y + r.uniform(-.15, .15))], (222, 218, 204), .22); g.ell(x, y, .16, .1, (150, 104, 60))
+    return g.done(150, 4)
 
 
 # hidrante junto al cordón (después de las sendas: queda por delante)
@@ -1893,30 +1831,11 @@ for bi_ in (0, 5):                                           # macetones a los l
         bake(pl, bx_ + bw_ / 2 + side_ * 23 - lw(pl) / 2, AVE_TOP + 1)
 OUR_TREES = (24, 458, 612)                                  # (los canteros van en la capa del árbol)
 
-# latas de gaseosa tiradas en la vereda de la cuadra larga (en el piso, toman la perspectiva)
-CANS = [(20, 101, (200, 30, 40)), (62, 104, (40, 90, 190)), (118, 99, (200, 30, 40)), (330, 103, (210, 210, 214)),
-        (402, 100, (40, 140, 70)), (455, 105, (200, 30, 40)), (512, 101, (210, 210, 214)), (602, 99, (40, 90, 190))]
-for cx_c, cy_c, cc in CANS:                                             # lata acostada: cilindro con brillo y tapa
-    cyy, cxx = np.meshgrid(centers(cy_c, cy_c + 3), centers(cx_c, cx_c + 5), indexing="ij")
-    reg_ = near[sl(cy_c, cy_c + 3), sl(cx_c, cx_c + 5), :3]
-    shadow = (cyy > cy_c + 1.7) & (cxx > cx_c + .3)
-    reg_[shadow] *= .72                                                 # sombra
-    bodyc = (cyy < cy_c + 2) & (cxx < cx_c + 4)
-    tc = (cyy - cy_c) / 2                                               # 0 arriba .. 1 abajo
-    shade_ = np.clip(1.25 - np.abs(tc - .3) * 1.1, .55, 1.25)
-    reg_[bodyc] = (np.array(cc)[None] * shade_[bodyc][:, None]).clip(0, 255)
-    reg_[bodyc & (np.abs(tc - .22) < .1)] = np.minimum(np.array(cc) + 80, 255)    # brillo
-    reg_[bodyc & ((cxx - cx_c) % 4 > 3.55)] *= .8                       # borde del fondo
-    lid = (cyy < cy_c + 2) & (cxx >= cx_c + 4) & (cxx < cx_c + 4.8)
-    reg_[lid] = (210, 212, 216)
-    reg_[lid & (cyy > cy_c + 1.1)] = (150, 152, 156)
 near_rgb = posterize(np.clip(near[..., :3], 0, 255), 236, 4)
 near_full = np.dstack([near_rgb, near[..., 3]]).astype(np.uint8)
 near_im = Image.fromarray(near_full, "RGBA")           # (completo, para inspección)
 top_arr = near_full.copy(); top_arr[GROUND * S:, :, 3] = 0
 tile = image(Image.fromarray(top_arr, "RGBA")).replace("<image ", '<image id="tileA" ', 1) + f'<use href="#tileA" x="-{TW}"/>'      # (embebido una sola vez)
-# franja de nuestra vereda (en coordenadas de suelo), que se dibuja aparte con perspectiva
-band_im = Image.fromarray(near_full[GROUND * S:], "RGBA")
 # fase del tile: al congelar, la senda queda justo debajo de Claude y Lucas (x ≈ 93..185)
 TILE0 = 93 - GX - NEAR_SPEED * F0
 body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}">{tile}{tile_image(paint_avenue(), AVE_TOP + 4, GROUND - AVE_TOP - 4, "roadA")}</g>')
@@ -2158,16 +2077,19 @@ body.append(f'<g style="{tile_track}">{led_layer}</g>')
 # la senda fugan hacia el centro y se abren hacia abajo, como si la vereda siguiera bajo el cuadro.
 # El ciclo cierra igual: en cada fila el desplazamiento por vuelta es exactamente un tile escalado.
 band_id = nid("band")
-defs.append(f'<g id="{band_id}">{image(band_im, 0, 0).replace("<image ", "<image id=" + chr(34) + "bandA" + chr(34) + " ", 1)}<use href="#bandA" x="-{TW}"/></g>')
+defs.append(f'<g id="{band_id}">{tile_image(paint_sidewalk(), GROUND, BAND_H, "bandA")}</g>')
 band_rows = []
-for r_ in range(H - GROUND):
-    y_r = GROUND + r_
-    f_r = (y_r + .5 - HORIZON) / (GROUND + .5 - HORIZON)
+n_css = len(css)
+for r_ in range(BAND_H * BAND_ROWS):                      # en tercios de unidad: las diagonales no se escalonan
+    y_r = GROUND + r_ / BAND_ROWS
+    f_r = (y_r + .5 / BAND_ROWS - HORIZON) / (GROUND + .5 - HORIZON)
     cid = nid("br")
-    defs.append(f'<clipPath id="{cid}"><rect x="-{TW}" y="{y_r}" width="{3 * TW}" height="1.02"/></clipPath>')
+    defs.append(f'<clipPath id="{cid}"><rect x="-{TW}" y="{y_r:.3f}" width="{3 * TW}" height="{1 / BAND_ROWS + .02:.3f}"/></clipPath>')
     band_rows.append(f'<g clip-path="url(#{cid})"><g transform="translate({W / 2 * (1 - f_r):.3f} 0) scale({f_r:.4f} 1)">'
-                     f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, GROUND)}"><use href="#{band_id}"/>'
+                     f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}"><use href="#{band_id}"/>'
                      f'<use href="#{band_id}" x="{TW}"/></g></g></g>')
+while len(css) > n_css + H - GROUND:                      # las filas de más van aparte: no mueven los desfasajes ligados a len(css)
+    WHEEL_CSS.append(css.pop())
 body.append("".join(band_rows))
 
 # ============================================================ figuras (dibujadas con PIL)
