@@ -132,10 +132,13 @@ def haze_col(y):
 
 
 # ============================================================ siluetas futuristas
+SIL = []                                                 # registro de siluetas, para construirlas después en alta
+
+
 def silhouette(kind, x, bw, top, flip=False):
     """Máscara (H,W) de un edificio con forma no rectangular."""
     m = np.zeros((H, W), bool)
-    bh = H - top
+    bh, spire = H - top, 0
     for r in range(bh):
         y = top + r
         L, R = 0, bw
@@ -167,7 +170,9 @@ def silhouette(kind, x, bw, top, flip=False):
     if kind in ("taper", "needle"):  # aguja
         cx = x + bw // 2
         if 0 <= cx < W:
-            m[max(0, top - random.randint(4, 9)):top, cx] = True
+            spire = random.randint(4, 9)
+            m[max(0, top - spire):top, cx] = True
+    SIL.append(dict(kind=kind, x=x, bw=bw, top=top, flip=flip, spire=spire))
     return m
 
 
@@ -193,6 +198,7 @@ for sx in [24, 66, 118]:
     far[HORIZON - 14:HORIZON + 30, sx:sx + 2] = 1  # chimeneas de las llamaradas
     stacks.append(sx)
 stacks = sorted(set([24, 66, 118]))
+FAR_B, SIL = SIL, []
 
 far_col = lerp(np.array([16, 24, 32]), haze_col(yy), .55)
 scene = np.where(far[..., None] > 0, far_col, sky)
@@ -201,9 +207,238 @@ scene = np.where(far_lights[..., None] > 0, lerp(far_col, lights_col, far_lights
 
 # resplandor del horizonte sobre todo
 glow = np.exp(-((yy - HORIZON) / 18) ** 2)[..., None] * np.array([40, 34, 22])
-scene = scene + glow * .6
-layer_bg = posterize(scene, 40)
+layer_bg = posterize(sky + glow * .6, 40)
 body.append(image(rgba(layer_bg, np.full((H, W), 255))))
+
+# ============================================================ arquitectura en alta resolución
+# Las siluetas salen de silhouette() (SIL las registra); acá se construyen a CR píxeles por unidad:
+# dos caras por torre, ventanas mínimas (lo que da la escala), pilastras, entrepisos técnicos y remates.
+CR = 3
+CY_, CX_ = np.mgrid[0:H * CR, 0:W * CR]
+UX, UY = (CX_ + .5) / CR, (CY_ + .5) / CR                # centro de cada píxel en unidades de escena
+HAZE_HD = haze_col(UY)
+
+
+def edges(b):
+    """Bordes izquierdo y derecho de la silueta para cada altura (en unidades), sin escalones de píxel."""
+    bw, bh = b["bw"], H - b["top"]
+    r = (np.arange(H * CR) + .5) / CR - b["top"]
+    L, R_ = np.zeros_like(r), np.full_like(r, float(bw))
+    if b["kind"] == "taper":
+        ins = .32 * bw * np.clip(1 - r / max(1, bh * .55), 0, 1); L, R_ = ins, bw - ins
+    elif b["kind"] == "stepped":
+        ins = (3 - np.minimum(3, np.floor(r / max(2, bh // 7)))) * bw / 8; L, R_ = ins, bw - ins
+    elif b["kind"] == "slant":
+        R_ = np.clip(bw * r / max(2, bw * 2 // 3), 1.2, bw)
+    elif b["kind"] == "chamfer":
+        ins = np.clip(max(2, bw // 3) - r, 0, None); L, R_ = ins, bw - ins
+    elif b["kind"] == "needle":
+        ins = np.where(r < bh * .4, max(1, bw // 2 - 2), 0); L, R_ = ins, bw - ins
+    if b["flip"]:
+        L, R_ = bw - R_, bw - L
+    on = r >= 0
+    return b["x"] + np.where(on, L, 1e6), b["x"] + np.where(on, R_, -1e6)
+
+
+def raise_tower(rgb, alpha, b, depth, seed, flick_hd=None):
+    """Pinta una torre. depth: 0 = primer plano de la ciudad .. 1 = perdida en la bruma."""
+    r_ = np.random.default_rng(seed)
+    L, R_ = edges(b)
+    L, R_ = L[:, None], R_[:, None]
+    m = (UX >= L) & (UX < R_)
+    if not m.any():
+        return
+    t = (UX - L) / np.maximum(R_ - L, .1)
+    v = UY - b["top"]
+    corner = r_.uniform(.6, .74) if not b["flip"] else r_.uniform(.28, .4)      # arista: dos caras, una en sombra
+    side = t > corner if not b["flip"] else t < corner
+    base = np.array(b["base"], float)
+    c = np.broadcast_to(base * 1.5 + 4, rgb.shape).copy()
+    c *= np.where(side, .5, 1.12 - .25 * t)[..., None]
+    style = r_.integers(0, 3)
+    pitch = r_.choice([1.0, 1.34, 1.67])                                          # altura de piso
+    bay = r_.choice([1.34, 1.67, 2.0])
+    bx_ = (UX - b["x"]) % bay
+    if style == 0:                                                                # pilastras verticales
+        c = np.where((bx_ < .4)[..., None], c * 1.5, c * .92)
+    elif style == 1:                                                              # losas horizontales
+        c = np.where(((v % pitch) < .34)[..., None], c * 1.45, c * .9)
+    else:                                                                         # paneles
+        c *= (.86 + .3 * (((np.floor(UX / 2.4) * 7 + np.floor(v / 4.1) * 13) % 5) / 4))[..., None]
+    # entrepisos técnicos: franjas hundidas con luz de servicio
+    gap = r_.uniform(11, 17)
+    belt = ((v + 3) % gap < 1.34) & (v > 5)
+    c = np.where(belt[..., None], c * .45, c)
+    # ventanas: racimos encendidos por zonas, algunos pisos enteros
+    fl, by_ = np.floor(v / pitch).astype(int), np.floor((UX - b["x"]) / bay).astype(int)
+    H1 = r_.random((400, 64)); H2 = r_.random((400, 64)); HF = r_.random(400); zone = r_.random((60, 12))
+    fi, bi = np.clip(fl, 0, 399), np.clip(by_, 0, 63)
+    p = .07 + .36 * zone[np.clip(fi // 7, 0, 59), np.clip(bi // 4, 0, 11)] ** 2.2 + (HF[fi] > .955) * .6
+    slot = ((v % pitch) >= .5 * pitch) & ((v % pitch) < .5 * pitch + .34) & (bx_ >= .55) & (bx_ < (1.0 if style != 1 else bay - .3))
+    win = m & slot & ~belt & (v > 2) & (H1[fi, bi] < p * np.where(side, .55, 1)) & (t > .06) & (t < .95)
+    cool = H2[fi, bi] < .16
+    lum_ = (.35 + .65 * H2[fi, bi])[..., None]
+    wcol = np.where(cool[..., None], np.array([140, 186, 200.]), np.array([222, 170, 104.]))
+    c = np.where(win[..., None], lerp(c, wcol, lum_ * .88), c)
+    # canto iluminado y remate
+    le = m & (UX - L < .34); re = m & (R_ - UX < .34)
+    c[le] = c[le] * .5 + np.array([44, 58, 66]) * .8
+    c[re] = c[re] * .6 + np.array([20, 27, 33]) * .6
+    top_ = m & ~np.roll(m, 1, 0)
+    c[top_] = (92, 108, 114)
+    c[m & np.roll(top_, 2, 0)] *= .55                                             # sombra del parapeto
+    # la bruma sube desde la calle y lava lo que está lejos
+    fog = np.clip(depth + (1 - depth) * np.clip((UY - 74) / 58, 0, 1) ** 1.15 * .8, 0, 1)[..., None]
+    c = lerp(c, HAZE_HD, fog)
+    rgb[m] = c[m]; alpha[m] = 255
+    if flick_hd is not None:                                                      # unas pocas que se prenden y apagan
+        f = win & (H1[fi, bi] < .012)
+        for k_ in (0, 1):
+            g = f & (bi % 2 == k_)
+            flick_hd[k_][m] = 0
+            flick_hd[k_][g] = tuple(c[m].max(0).clip(0, 90)) + (0,)
+            flick_hd[k_][g] = (18, 22, 26, 255)
+    # remates: antenas, casilla de máquinas y tanque
+    def bar(x0, y0, x1, y1, col):
+        q = (UX >= x0) & (UX < x1) & (UY >= y0) & (UY < y1)
+        rgb[q] = lerp(np.array(col, float)[None], HAZE_HD[q], depth); alpha[q] = 255
+    if b["kind"] in ("chamfer", "stepped", "needle", "taper"):
+        cx_ = b["x"] + b["bw"] / 2
+        n_ = b.get("spire", 0) or r_.integers(3, 7)
+        bar(cx_ - .17, b["top"] - n_, cx_ + .17, b["top"], (58, 70, 78))
+        for q in range(r_.integers(1, 4)):
+            ox_ = r_.uniform(-.2, .2) * b["bw"] * (.5 if b["kind"] in ("taper", "needle") else 1)
+            bar(cx_ + ox_, b["top"] - r_.uniform(1, n_ * .6), cx_ + ox_ + .34, b["top"], (44, 54, 62))
+        for q in (.35, .6):                                                       # travesaños
+            bar(cx_ - .7, b["top"] - n_ * q, cx_ + .7, b["top"] - n_ * q + .34, (50, 62, 70))
+
+
+def colossus(rgb, alpha, x, w, top, seed, depth):
+    """Megaestructura brutalista: torre con contrafuertes, hombros escalonados y una ranura central de luz."""
+    r_ = np.random.default_rng(seed)
+    cx_ = x + w / 2
+    v = UY - top
+    half = w * (.2 + .1 * (v > 6) + .08 * (v > 17) + .06 * (v > 30)) + np.clip(v - 34, 0, None) * .12
+    d_ = np.abs(UX - cx_)
+    m = (v >= 0) & (d_ < half)
+    c = np.broadcast_to(np.array([20, 28, 36.]), rgb.shape).copy()
+    c *= np.where(UX > cx_, .62, 1.15)[..., None]
+    rib = ((UX - cx_ + 50) % 3.34) < 1.0
+    c = np.where(rib[..., None], c * 1.45, c * .85)
+    c = np.where(((v % 13) < 1)[..., None], c * .5, c)                            # juntas entre bloques
+    slit = (d_ < w * .035) & (v > 5)
+    c = np.where(slit[..., None], lerp(np.array([206, 168, 112.]), np.array([40, 48, 54.]), np.clip(v / 60, 0, 1)[..., None]), c)
+    cell = r_.random(400)[np.clip(np.floor(v * 1.2), 0, 399).astype(int)]         # la ranura es una pila de pisos
+    c = np.where((slit & ((cell < .3) | (np.floor(v * CR) % 3 == 0) | (d_ < .2)))[..., None], c * .55, c)
+    n = r_.random(rgb.shape[:2])
+    win = m & ~rib & (CY_ % 3 == 1) & (n < .05 + .05 * (np.floor(v / 9) % 3 == 0))
+    c = np.where(win[..., None], np.array([206, 166, 112.]), c)
+    edge = m & ((half - d_ < .34) | ~np.roll(m, 1, 0))
+    c[edge] = (76, 92, 100)
+    fog = np.clip(depth + (1 - depth) * np.clip((UY - 40) / 62, 0, 1), 0, 1)[..., None]
+    c = lerp(c, HAZE_HD, fog)
+    rgb[m] = c[m]; alpha[m] = 255
+    for ox_, h_ in ((-.09, 7), (.0, 11), (.09, 5)):                               # mástiles
+        q = (np.abs(UX - cx_ - ox_ * w) < .17) & (UY < top) & (UY > top - h_)
+        rgb[q] = lerp(np.array([60, 74, 82.]), HAZE_HD[q], depth); alpha[q] = 255
+
+
+def hd_image(rgb, alpha, colors, extra=""):
+    lay = posterize(rgb, colors, 5)
+    return f'<g transform="scale({1 / CR:.5f})"{extra}>{image(rgba(lay, alpha), up=1)}</g>'
+
+
+def city_far():
+    """Fondo: colosos casi disueltos en la bruma y, delante, la hilera lejana de torres."""
+    rgb, al = np.zeros((H * CR, W * CR, 3)), np.zeros((H * CR, W * CR))
+    for i, (x_, w_, top_, dep) in enumerate(((-12, 40, 34, .6), (68, 34, 17, .56), (184, 46, 13, .5), (34, 30, 28, .5), (228, 38, 30, .56))):
+        colossus(rgb, al, x_, w_, top_, 700 + i, dep)
+    for i, b in enumerate(FAR_B):
+        raise_tower(rgb, al, dict(b, base=(16, 23, 30)), .46, 720 + i)
+    for sx in stacks:                                                             # chimeneas de las llamaradas
+        q = (UX >= sx - .3) & (UX < sx + 2.3) & (UY >= HORIZON - 14)
+        rgb[q] = lerp(np.array([30, 38, 44.]), HAZE_HD[q], .35); al[q] = 255
+        q2 = q & ((UY - HORIZON + 14) % 4 < .67)
+        rgb[q2] = lerp(np.array([92, 82, 68.]), HAZE_HD[q2], .3)
+    return hd_image(rgb, al, 56)
+
+
+def pyramid(rgb, alpha):
+    """La arcología: terrazas con cornisa, contrafuertes, hileras de ventanas y un eje de ascensores."""
+    r_ = np.random.default_rng(777)
+    v = UY - PYR_TOP
+    step = np.floor(v / 5)
+    f_ = (v % 5) / 5
+    half = PYR_HALF0 + step * 3 + f_ * 1.6
+    d_ = np.abs(UX - PYR_C)
+    m = (v >= 0) & (d_ < half)
+    c = np.broadcast_to(np.array([24, 31, 39.]), rgb.shape).copy()
+    c *= np.where(UX < PYR_C, 1.25, .66)[..., None] * (1.12 - .3 * f_)[..., None]
+    rib = (d_ % 3.0) < .67
+    c = np.where(rib[..., None], c * 1.4, c)
+    ledge = f_ < .1
+    c = np.where(ledge[..., None], np.where((UX < PYR_C)[..., None], np.array([156, 148, 124.]), np.array([92, 92, 84.])), c)
+    c = np.where(((f_ >= .1) & (f_ < .2))[..., None], c * .4, c)                  # sombra bajo la cornisa
+    n = r_.random((H * CR, W * CR))
+    row = (np.floor(v * CR) % 5 == 3) | (np.floor(v * CR) % 5 == 1) & (step % 2 == 0)
+    win = m & ~rib & row & (f_ > .25) & (n < .34) & (CX_ % 2 == 0)
+    c = np.where(win[..., None], lerp(c, np.array([224, 172, 106.]), (.35 + .6 * r_.random((H * CR, W * CR)))[..., None]), c)
+    shaft = (d_ < 1.0) & (v > 3)
+    c = np.where(shaft[..., None], np.array([40, 50, 56.]), c)
+    c = np.where((shaft & (d_ < .34))[..., None], np.where((np.floor(v * CR) % 4 < 2)[..., None], np.array([150, 176, 180.]), np.array([70, 88, 94.])), c)
+    edge = m & (half - d_ < .34)
+    c[edge] = (92, 108, 114)
+    fog = (np.clip((UY - 80) / 52, 0, 1) * .7)[..., None]
+    c = lerp(c, HAZE_HD, fog)
+    rgb[m] = c[m]; alpha[m] = 255
+    for hw_, h_ in ((1.7, 4), (.67, 9), (.2, 13)):                                # aguja escalonada
+        q = (d_ < hw_) & (v < 0) & (v >= -h_)
+        rgb[q] = np.where((UX[q] < PYR_C)[..., None], np.array([70, 84, 92.]), np.array([34, 42, 50.])); alpha[q] = 255
+
+
+def city_mid():
+    """Ciudad cercana: pirámide, torres, pasarelas y carteles. Devuelve (svg, máscara para la luz del holograma)."""
+    rgb, al = np.zeros((H * CR, W * CR, 3)), np.zeros((H * CR, W * CR))
+    flick_hd = [np.zeros((H * CR, W * CR, 4)) for _ in (0, 1)]
+    pyramid(rgb, al)
+    order = sorted(range(len(MID_B)), key=lambda i: MID_B[i]["top"])              # las altas, atrás
+    for i in order:
+        raise_tower(rgb, al, MID_B[i], .0, 800 + i, flick_hd)
+    im = Image.fromarray(rgba(rgb, al), "RGBA"); d = ImageDraw.Draw(im)
+    r_ = random.Random(91)
+    tall = sorted((b for b in MID_B if b["top"] < 84 and b["bw"] >= 9 and 0 < b["x"] < 236), key=lambda b: b["x"])
+    # pasarelas con luz entre torres vecinas
+    for a, b in zip(tall, tall[1:]):
+        y = max(a["top"], b["top"]) + r_.uniform(9, 14)
+        row = min(H * CR - 1, int(y * CR))
+        x0, x1 = edges(a)[1][row], edges(b)[0][row]                              # bordes reales a esa altura
+        if 1 <= x1 - x0 < 16 and y < 100:
+            d.rectangle([x0 * CR, y * CR, x1 * CR, y * CR + 4], fill=(20, 27, 33, 255))
+            d.line([x0 * CR, y * CR, x1 * CR, y * CR], fill=(78, 94, 100, 255))
+            for q in range(int(x0 * CR), int(x1 * CR), 3):
+                d.point((q, y * CR + 2), fill=(214, 170, 110, 255))
+    signs = Image.new("RGBA", im.size, (0, 0, 0, 0)); d = ImageDraw.Draw(signs)   # capa aparte: conserva su color
+    # carteles verticales de neón, gastados, con caracteres inventados
+    for b, col in zip(tall[1::2], ((176, 72, 70), (112, 164, 176), (190, 136, 78), (150, 84, 96))):
+        x = int((b["x"] + b["bw"] * (.2 if not b["flip"] else .74)) * CR); y = int((b["top"] + 13) * CR)
+        n_ = r_.randint(4, 6)
+        d.rectangle([x - 1, y - 2, x + 6, y + n_ * 8], fill=(12, 16, 21, 255), outline=tuple(int(v * .45) for v in col) + (255,))
+        for j in range(n_):
+            for q in range(3):
+                yy_ = y + j * 8 + q * 2
+                d.line([x + 1 + r_.randint(0, 1), yy_, x + 3 + r_.randint(0, 2), yy_], fill=col + (255,))
+            xx_ = x + r_.randint(2, 4)
+            d.line([xx_, y + j * 8, xx_, y + j * 8 + 5], fill=tuple(min(255, int(v * 1.25)) for v in col) + (255,))
+    a = np.asarray(im, float)
+    svg_ = hd_image(a[..., :3], a[..., 3], 72)
+    svg_ += f'<g transform="scale({1 / CR:.5f})">{image(np.asarray(signs), up=1)}</g>'
+    for k_, dur in ((0, 9), (1, 13)):
+        svg_ += (f'<g transform="scale({1 / CR:.5f})" style="animation:wfl {dur}s infinite steps(1)">'
+                 f'{image(flick_hd[k_].astype(np.uint8), up=1)}</g>')
+    return svg_, a[..., 3] > 0
+
+
+body.append(city_far())
 
 # ============================================================ 3. llamaradas (animadas)
 css.append("@keyframes flare{0%,100%{transform:scaleY(.2);opacity:.2}8%{transform:scaleY(1);opacity:1}"
@@ -416,6 +651,7 @@ while x < 250:
     kind = random.choice(KINDS)
     base = np.array(random.choice([(10, 14, 20), (13, 18, 25), (9, 12, 17)]), float)
     m = silhouette(kind, x, bw, top, flip=random.random() < .5)
+    SIL[-1]["base"] = base
     paint_building(m, base)
     ys, xs = np.nonzero(m)
     if random.random() < .35 and len(xs):                                # tira de luz vertical
@@ -468,10 +704,10 @@ flick[by_ - 1:by_ + BILL[3] + 1, bx_ - 1:bx_ + BILL[2] + 1] = 0
 # bruma sobre la parte baja de los edificios
 hz = np.clip((yy - 88) / 40, 0, 1)[..., None]
 mid_rgb = lerp(mid_rgb, np.array([38, 50, 58]), hz * .55)
-layer_mid = posterize(mid_rgb, 32, strength=8)
-body.append(image(rgba(layer_mid, mid * 255)))
+MID_B = SIL
+mid_svg, mid_mask = city_mid()
+body.append(mid_svg)
 css.append("@keyframes wfl{0%,100%{opacity:1}40%{opacity:1}41%{opacity:.1}63%{opacity:.1}64%{opacity:1}}")
-body.append(image(flick.astype(np.uint8), attrs=' style="animation:wfl 11s infinite steps(1)"'))
 
 # ============================================================ 7. proyección holográfica en el smog
 # Publicidad gigante proyectada sobre la bruma, sin marco: los bordes se deshacen en el humo.
