@@ -86,7 +86,7 @@ def posterize(rgb, colors=48, strength=14):
     return np.asarray(q.convert("RGB"), dtype=float)
 
 
-def image(rgba, x=0, y=0, attrs=""):
+def image(rgba, x=0, y=0, attrs="", up=UP):
     """Incrusta un array RGBA (uint8) recortado a su bbox como <image>."""
     a = np.asarray(rgba, dtype=np.uint8)
     ys, xs = np.nonzero(a[..., 3])
@@ -94,7 +94,7 @@ def image(rgba, x=0, y=0, attrs=""):
         return ""
     x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
     crop = Image.fromarray(a[y0:y1, x0:x1], "RGBA")
-    crop = crop.resize((crop.width * UP, crop.height * UP), Image.NEAREST)
+    crop = crop.resize((crop.width * up, crop.height * up), Image.NEAREST)
     buf = io.BytesIO()
     crop.save(buf, "PNG", optimize=True)
     uri = base64.b64encode(buf.getvalue()).decode()
@@ -473,58 +473,257 @@ body.append(image(rgba(layer_mid, mid * 255)))
 css.append("@keyframes wfl{0%,100%{opacity:1}40%{opacity:1}41%{opacity:.1}63%{opacity:.1}64%{opacity:1}}")
 body.append(image(flick.astype(np.uint8), attrs=' style="animation:wfl 11s infinite steps(1)"'))
 
-# ============================================================ 7. cartel holográfico (3 pantallas)
-CYC = 20  # 4 pantallas x 5 s
-SCREENS = [((178, 62, 62), (38, 10, 14)), ((124, 190, 208), (10, 28, 40)), ((212, 160, 92), (44, 28, 14)),
-           ((138, 158, 104), (18, 28, 20))]
-NS = len(SCREENS); SP = 100 / NS
-bx, by, bw_, bh_ = BILL
-for i, (hi, lo) in enumerate(SCREENS):
-    g = np.zeros((bh_, bw_, 3))
-    t = np.linspace(0, 1, bh_)[:, None]
-    g[:] = lerp(np.array(lo), np.array(hi), (.25 + .5 * t * (i != 1) + .5 * (1 - t) * (i == 1))[..., None] * .7)
-    rr = np.random.default_rng(100 + i)
-    if i == 0:   # columnas de glifos
-        for cx in range(2, bw_ - 2, 4):
-            for cy in range(2, bh_ - 2, 3):
-                if rr.random() < .7:
-                    w_ = rr.integers(1, 3)
-                    g[cy:cy + 2, cx:cx + w_] = (236, 216, 208)
-    elif i == 1:  # ojo / iris
-        cy, cx = bh_ // 2, bw_ // 2
-        m = ((np.mgrid[0:bh_, 0:bw_][0] - cy) / 7) ** 2 + ((np.mgrid[0:bh_, 0:bw_][1] - cx) / 8) ** 2
-        g[m < 1] = (192, 222, 230); g[m < .45] = (30, 78, 98); g[m < .12] = (5, 10, 20)
-    elif i == 2:  # franjas + bloque de texto
-        g[::4] = lerp(g[::4], np.array([226, 206, 170]), .5)
-        g[bh_ // 2 - 4:bh_ // 2 + 4, 3:bw_ - 3] = (232, 218, 190)
-        for cx in range(4, bw_ - 4, 3):
-            g[bh_ // 2 - 2:bh_ // 2 + 2, cx] = (90, 30, 10)
-    else:        # Limao: rodaja de lima
-        gy, gx = np.mgrid[0:bh_, 0:bw_]
-        cy, cx = 11, bw_ / 2 - .5
-        d = np.hypot(gy - cy, gx - cx)
-        ang = np.arctan2(gy - cy, gx - cx)
-        g[d < 8] = (62, 98, 44); g[d < 7] = (146, 166, 106); g[d < 6] = (194, 206, 160)
-        seg = (np.abs(np.sin(ang * 3.5)) < .22) & (d < 6) & (d > 1.2)
-        g[seg] = (128, 148, 90)
-        g[d < 1.2] = (222, 232, 196)
-    g[::2] *= .82  # scanlines
-    full = np.zeros((H, W, 4))
-    full[by:by + bh_, bx:bx + bw_, :3] = posterize(g, 12, 10)
-    full[by:by + bh_, bx:bx + bw_, 3] = 255
+# ============================================================ 7. proyección holográfica en el smog
+# Publicidad gigante proyectada sobre la bruma, sin marco: los bordes se deshacen en el humo.
+# Cuatro escenas inspiradas en las dos Blade Runner, dibujadas al triple de densidad que el fondo:
+#   el ojo que refleja la ciudad en llamas | la geisha de los anuncios | el unicornio de origami |
+#   el caminante en el desierto naranja
+HRES = 3                                                 # píxeles por unidad de escena
+HOLO_W, HOLO_H = 64, 52                                  # tamaño en unidades
+HOLO_CX, HOLO_CY = PYR_C, 64
+SCREENS = [(118, 176, 192), (188, 78, 84), (158, 176, 188), (214, 136, 66)]   # luz que cada escena tira al entorno
+CYC, NS = 28, len(SCREENS)                               # 7 s por escena
+SP = 100 / NS
+SS = 4                                                   # supermuestreo del dibujo
+hw, hh = HOLO_W * HRES * SS, HOLO_H * HRES * SS
+hy, hx = np.mgrid[0:hh, 0:hw]
+HX, HY = (hx + .5 - hw / 2) / (hh / 2), (hy + .5 - hh / 2) / (hh / 2)   # y: -1..1, x: -1.2..1.2
+
+
+def smooth(a, b, v):
+    t = np.clip((v - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def mix(img, col, a):
+    a = np.asarray(a, float)[..., None]
+    return img * (1 - a) + np.array(col, float) * a
+
+
+def pil_layer(draw, k=1.0, dx=0.0, dy=0.0):
+    """Dibuja con PIL en coordenadas (x, y) de la escena, a escala k; devuelve (rgb, alfa 0..1)."""
+    im = Image.new("RGBA", (hw, hh), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    P = lambda pts: [((x * k + dx) * hh / 2 + hw / 2, (y * k + dy) * hh / 2 + hh / 2) for x, y in pts]
+    draw(d, P, lambda w: max(1, int(w * k * hh / 2)))
+    a = np.asarray(im, float)
+    return a[..., :3], a[..., 3] / 255
+
+
+def over(img, layer):
+    rgb, a = layer
+    return img * (1 - a[..., None]) + rgb * a[..., None]
+
+
+def curve(pts, n=14):
+    """Curva suave (Catmull-Rom abierta) por los puntos."""
+    p = np.array([pts[0]] + list(pts) + [pts[-1]], float); out = []
+    for i in range(1, len(p) - 2):
+        a, b, c, e = p[i - 1], p[i], p[i + 1], p[i + 2]
+        for t in np.linspace(0, 1, n, endpoint=False):
+            out.append(tuple(.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - e) * t * t + (3 * b - a - 3 * c + e) * t ** 3)))
+    return out + [tuple(p[-1])]
+
+
+def holo_eye():
+    """Primer plano de un ojo; en la córnea, el horizonte industrial con sus llamaradas."""
+    g = np.zeros((hh, hw, 3)); g[:] = (40, 62, 72)
+    n = fbm(hw, hh, 301, base=8)
+    g += (n[..., None] - .5) * 40
+    q = np.clip(1 - (HX / 1.06) ** 2, 0, 1)
+    up, lo = -.56 * q ** .72 - .06 * HX, .4 * q ** .9 - .06 * HX
+    g = mix(g, (92, 122, 130), .7 * smooth(.32, 0, np.abs(HY - (up - .34))))                 # párpado iluminado
+    g = mix(g, (14, 24, 30), .9 * smooth(.09, 0, np.abs(HY - (up - .19))))                    # pliegue
+    g = mix(g, (96, 124, 130), .55 * smooth(.2, 0, np.abs(HY - (lo + .17))))
+    eye = (HY > up) & (HY < lo)
+    g = mix(g, (150, 172, 176), eye); g = mix(g, (44, 62, 70), eye * smooth(.3, 1.0, np.abs(HX)) * .8)
+    r, ang = np.hypot(HX, HY + .07), np.arctan2(HY + .07, HX)
+    fib = .5 + .5 * np.sin(ang * 46 + 5 * np.sin(ang * 7)) * np.sin(ang * 19 + r * 9)
+    iris = eye & (r < .5)
+    g = mix(g, (46, 128, 146), iris); g = mix(g, (150, 214, 218), iris * fib * .55 * smooth(.12, .3, r))
+    g = mix(g, (8, 26, 34), iris * smooth(.38, .5, r))
+    g = mix(g, (3, 6, 9), eye & (r < .19))
+    # reflejo: chimeneas y fuego sobre la curva de la córnea
+    base = .2 - .25 * HX ** 2
+    sky_ = np.zeros((hh, hw))
+    for cx_, w_, t_ in ((-.33, .04, .13), (-.24, .03, .2), (-.12, .05, .1), (0, .03, .24), (.1, .06, .12), (.22, .03, .19), (.32, .04, .1)):
+        sky_ = np.maximum(sky_, (np.abs(HX - cx_) < w_) & (HY > base - t_))
+    g = mix(g, (255, 140, 48), iris * .9 * smooth(.3, 0, np.abs(HY - base + .02)))
+    g = mix(g, (14, 16, 18), iris * np.maximum(sky_, HY > base) * .9)
+    for cx_, cy_, s_ in ((-.24, -.06, .1), (.0, -.12, .13), (.22, -.06, .09)):
+        f_ = np.exp(-((HX - cx_) / (s_ * .42)) ** 2 - ((HY - cy_) / s_) ** 2)
+        g = mix(g, (255, 176, 74), iris * np.clip(f_ * 1.5, 0, 1))
+    g = mix(g, (236, 246, 246), eye * smooth(.075, .04, np.hypot(HX + .19, HY + .3)))          # brillo
+    g = mix(g, (10, 18, 24), eye * smooth(.17, 0, HY - up) * .8)                              # sombra del párpado
+
+    def lashes(d, P, w):
+        for x in np.linspace(-.98, .98, 27):
+            q_ = max(0, 1 - (x / 1.06) ** 2); y = -.56 * q_ ** .72 - .06 * x
+            d.line(P(curve([(x, y), (x * 1.09, y - .1), (x * 1.2, y - .15)], 5)), fill=(6, 10, 13, 255), width=w(.022))
+        for x in np.linspace(-.8, .85, 19):
+            y = .4 * (1 - (x / 1.06) ** 2) ** .9 - .06 * x
+            d.line(P([(x, y), (x * 1.08, y + .08)]), fill=(12, 20, 25, 255), width=w(.012))
+        lid = [(x, -.56 * max(0, 1 - (x / 1.06) ** 2) ** .72 - .06 * x) for x in np.linspace(-1.05, 1.05, 60)]
+        d.line(P(lid), fill=(6, 10, 13, 255), width=w(.05))
+    return over(g, pil_layer(lashes))
+
+
+def holo_geisha():
+    """Rostro de geisha de perfil tres cuartos: maquillaje blanco, peinado alto con adornos, labios rojos."""
+    g = np.zeros((hh, hw, 3)); g[:] = (74, 16, 24)
+    g = mix(g, (158, 48, 52), smooth(1.15, .1, np.hypot(HX * .9, HY + .15)))
+    for k_ in range(-3, 4):                                                                # rayos del sol naciente, apenas
+        g = mix(g, (186, 72, 66), .3 * (np.abs(np.arctan2(HX, -HY + .9) - k_ * .28) < .06))
+
+    def art(d, P, w):
+        E = lambda x, y, rx, ry, c: d.ellipse(P([(x - rx, y - ry)])[0] + P([(x + rx, y + ry)])[0], fill=c)
+        hair, hair_l = (18, 10, 14, 255), (84, 40, 46, 255)
+        E(0, -.5, .52, .36, hair); E(-.44, -.2, .24, .38, hair); E(.44, -.2, .24, .38, hair); E(0, -.8, .27, .2, hair)   # peinado
+        for sx in (-1, 1):
+            for q in (.0, .07, .14):
+                d.line(P(curve([(sx * (.12 + q), -.84 + q), (sx * (.4 + q), -.6 + q), (sx * (.5 + q * .7), -.2)])), fill=hair_l, width=w(.012))
+        d.polygon(P(curve([(-.13, .5), (-.15, .8), (-.5, 1.1), (.5, 1.1), (.15, .8), (.13, .5)])), fill=(214, 176, 166, 255))   # cuello
+        d.polygon(P([(-1.0, 1.1), (-.62, .84), (-.2, .72), (.02, 1.1)]), fill=(120, 26, 36, 255))                       # kimono
+        d.polygon(P([(1.0, 1.1), (.62, .84), (.2, .72), (-.06, 1.1)]), fill=(152, 38, 46, 255))
+        d.line(P([(-.62, .84), (-.2, .72), (.02, 1.1)]), fill=(240, 214, 200, 255), width=w(.05))
+        d.line(P([(.62, .84), (.2, .72), (-.06, 1.1)]), fill=(240, 214, 200, 255), width=w(.05))
+        face = [(0, -.5), (.27, -.42), (.38, -.12), (.35, .2), (.2, .48), (0, .61), (-.2, .48), (-.35, .2), (-.38, -.12), (-.27, -.42), (0, -.5)]
+        d.polygon(P(curve(face)), fill=(246, 230, 220, 255))
+        d.polygon(P(curve([(.27, -.42), (.38, -.12), (.35, .2), (.2, .48), (.05, .6), (.2, .3), (.26, -.05), (.27, -.42)])), fill=(214, 176, 170, 255))
+        d.polygon(P(curve([(-.36, -.22), (-.24, -.44), (0, -.36), (.24, -.44), (.36, -.22), (.32, -.56), (0, -.66), (-.32, -.56), (-.36, -.22)])), fill=hair)
+        for sx in (-1, 1):
+            E(sx * .21, .12, .1, .07, (238, 190, 182, 255))                                                               # rubor
+            d.line(P(curve([(sx * .08, -.2), (sx * .18, -.25), (sx * .28, -.21)])), fill=(60, 26, 28, 255), width=w(.028))   # cejas
+            d.polygon(P(curve([(sx * .07, -.03), (sx * .17, -.1), (sx * .31, -.09), (sx * .18, -.01), (sx * .07, -.03)])), fill=(22, 10, 14, 255))
+            d.line(P(curve([(sx * .1, -.09), (sx * .2, -.14), (sx * .33, -.13)])), fill=(196, 44, 52, 255), width=w(.026))   # delineado rojo
+            E(sx * .175, -.058, .012, .012, (255, 240, 232, 255))
+        d.line(P(curve([(.03, -.06), (.045, .12), (.05, .17), (0, .19)])), fill=(206, 160, 152, 255), width=w(.018))        # nariz
+        d.polygon(P(curve([(-.1, .33), (-.04, .285), (0, .305), (.04, .285), (.1, .33), (0, .41), (-.1, .33)])), fill=(196, 20, 34, 255))
+        d.line(P([(-.08, .335), (0, .345), (.08, .335)]), fill=(104, 6, 18, 255), width=w(.014))
+        for x, y, r_ in ((-.46, -.5, .1), (-.33, -.64, .075), (.5, -.44, .085)):                                           # flores
+            for a_ in np.arange(0, 2 * np.pi, 2 * np.pi / 5):
+                E(x + np.cos(a_) * r_ * .62, y + np.sin(a_) * r_ * .62, r_ * .5, r_ * .5, (240, 150, 146, 255))
+            E(x, y, r_ * .32, r_ * .32, (252, 220, 150, 255))
+        for k_ in range(4):                                                                                                # colgantes
+            x = -.6 + k_ * .045
+            d.line(P([(x, -.42), (x - .01, -.02 + .05 * (k_ % 2))]), fill=(240, 200, 140, 255), width=w(.012))
+        d.line(P([(.2, -.78), (.78, -.98)]), fill=(240, 206, 146, 255), width=w(.026)); E(.79, -.985, .045, .045, (250, 224, 170, 255))
+    return over(g, pil_layer(art, .9, 0, .05))
+
+
+def holo_unicorn():
+    """Unicornio de origami: facetas de papel plateado."""
+    g = np.zeros((hh, hw, 3)); g[:] = (18, 28, 36)
+    g = mix(g, (92, 116, 128), smooth(1.05, .05, np.hypot(HX * .85, HY - .1)))
+    g = mix(g, (30, 42, 50), smooth(.74, .8, HY) * .8)
+
+    def art(d, P, w):
+        T = [(232, 238, 240), (196, 206, 212), (158, 172, 180), (118, 134, 144), (80, 96, 108), (52, 66, 78)]
+        F = lambda c, *pts: d.polygon(P(pts), fill=T[c] + (255,))
+        d.ellipse(P([(-.62, .74)])[0] + P([(.72, .86)])[0], fill=(12, 18, 24, 190))
+        # patas de atrás del papel (lado lejano)
+        F(5, (-.2, .2), (-.02, .24), (-.2, .78), (-.27, .78)); F(5, (.34, .18), (.5, .2), (.36, .78), (.29, .78))
+        # cola
+        F(2, (.56, -.1), (.84, .02), (.7, .46)); F(4, (.56, -.1), (.7, .46), (.58, .18))
+        # cuerpo
+        F(1, (-.3, -.12), (.14, -.02), (-.06, .3)); F(0, (-.3, -.12), (.2, -.2), (.14, -.02)); F(2, (.14, -.02), (.2, -.2), (.58, -.12))
+        F(3, (.14, -.02), (.58, -.12), (.56, .24)); F(4, (-.06, .3), (.14, -.02), (.56, .24)); F(3, (-.3, -.12), (-.06, .3), (-.3, .22))
+        # patas de adelante
+        F(1, (-.32, .12), (-.12, .28), (-.34, .8), (-.41, .8)); F(3, (-.12, .28), (-.2, .28), (-.34, .8))
+        F(2, (.38, .12), (.58, .1), (.62, .46), (.52, .8), (.45, .8), (.48, .46)); F(4, (.58, .1), (.62, .46), (.52, .8), (.54, .46))
+        # cuello y crin
+        F(0, (-.3, -.12), (-.34, -.62), (-.1, -.16)); F(2, (-.34, -.62), (-.16, -.6), (.02, -.17), (-.1, -.16)); F(4, (-.16, -.6), (.1, -.3), (.02, -.17))
+        F(1, (-.34, -.62), (-.46, -.36), (-.3, -.12))
+        # cabeza, oreja y cuerno
+        F(0, (-.34, -.64), (-.74, -.3), (-.46, -.32)); F(2, (-.74, -.3), (-.68, -.21), (-.46, -.32)); F(1, (-.34, -.64), (-.46, -.32), (-.26, -.44))
+        F(3, (-.34, -.64), (-.2, -.82), (-.2, -.58)); F(0, (-.4, -.61), (-.86, -1.06), (-.5, -.5)); F(2, (-.86, -1.06), (-.5, -.5), (-.45, -.555))
+        for a_, b_ in (((-.3, -.12), (.14, -.02)), ((.14, -.02), (.56, .24)), ((-.34, -.62), (-.1, -.16)), ((.2, -.2), (.14, -.02))):
+            d.line(P([a_, b_]), fill=(246, 250, 250, 255), width=w(.012))                    # dobleces
+    return over(g, pil_layer(art, .8, .05, .1))
+
+
+def holo_desert():
+    """Un caminante de abrigo largo entre colosos en ruinas, en la bruma naranja."""
+    g = np.zeros((hh, hw, 3))
+    t = np.clip((HY + 1) / 2, 0, 1)
+    g[:] = lerp(np.array([176, 84, 28]), np.array([240, 164, 82]), smooth(0, .7, t)[..., None])
+    g = mix(g, (255, 208, 130), .8 * smooth(.75, 0, np.hypot(HX - .15, (HY + .02) * 1.3)))
+    g += (fbm(hw, hh, 331, base=5)[..., None] - .5) * 46
+    for x, w_, top, k_ in ((-1.05, .16, -.42, .35), (-.72, .1, -.7, .28), (.95, .14, -.62, .3), (.72, .08, -.3, .35)):
+        g = mix(g, (150, 70, 28), k_ * (np.abs(HX - x) < w_) * smooth(top, top + .06, HY))      # torres lejanas
+
+    def art(d, P, w):
+        far, near_ = (138, 62, 26, 255), (92, 38, 18, 255)
+        # coloso: cabeza de piedra caída, de perfil
+        d.polygon(P(curve([(-1.12, .62), (-1.08, .1), (-.86, -.22), (-.56, -.3), (-.36, -.16), (-.3, .02), (-.17, .12), (-.27, .2), (-.24, .28),
+                           (-.31, .35), (-.29, .45), (-.44, .52), (-.5, .64), (-1.12, .62)])), fill=far)
+        d.polygon(P(curve([(-.5, -.02), (-.4, -.05), (-.34, .03), (-.46, .06), (-.5, -.02)])), fill=near_)
+        d.line(P(curve([(-.42, .31), (-.32, .31), (-.27, .29)])), fill=near_, width=w(.02))
+        d.line(P(curve([(-.72, -.26), (-.7, .1), (-.86, .5)])), fill=near_, width=w(.02))       # grieta
+        # mano de piedra que sale de la arena
+        d.polygon(P(curve([(.6, .64), (.62, .3), (.7, .22), (.9, .24), (.98, .36), (1.0, .64)])), fill=far)
+        for x, y in ((.65, -.06), (.74, -.16), (.83, -.13), (.92, .0)):
+            d.line(P([(x + .01, .3), (x, y)]), fill=far, width=w(.07)); d.ellipse(P([(x - .035, y - .035)])[0] + P([(x + .035, y + .035)])[0], fill=far)
+        d.line(P(curve([(.98, .46), (1.08, .3), (1.1, .2)])), fill=far, width=w(.07))
+        # arena
+        d.polygon(P(curve([(-1.3, .56), (-.6, .64), (.1, .6), (.7, .64), (1.3, .56)]) + [(1.3, 1.1), (-1.3, 1.1)]), fill=(164, 78, 32, 255))
+        d.polygon(P(curve([(-1.3, .78), (-.4, .74), (.4, .84), (1.3, .76)]) + [(1.3, 1.1), (-1.3, 1.1)]), fill=(112, 48, 22, 255))
+        # caminante, de espaldas
+        k = (26, 12, 9, 255)
+        d.ellipse(P([(.115, .0)])[0] + P([(.215, .14)])[0], fill=k)
+        d.polygon(P(curve([(.14, .12), (.065, .16), (.045, .32), (.07, .46), (.0, .8), (.12, .76), (.28, .82), (.255, .46), (.285, .32), (.265, .16), (.19, .12)])), fill=k)
+        d.line(P([(.1, .76), (.06, .95)]), fill=k, width=w(.055)); d.line(P([(.2, .76), (.235, .9)]), fill=k, width=w(.055))
+        d.polygon(P([(.06, .92), (.24, .9), (-.3, 1.02), (-.42, 1.02)]), fill=(76, 32, 16, 255))                         # sombra larga
+        d.line(P(curve([(.268, .18), (.28, .32), (.256, .46), (.275, .76)])), fill=(240, 160, 84, 255), width=w(.012))                    # contraluz
+    return over(g, pil_layer(art, .8, 0, .02))
+
+
+def hologram(img, seed):
+    """Baja a resolución final y la vuelve luz sobre humo: grano, líneas de barrido y borde deshecho."""
+    small = np.asarray(Image.fromarray(np.clip(img, 0, 255).astype(np.uint8), "RGB")
+                       .resize((HOLO_W * HRES, HOLO_H * HRES), Image.BOX), dtype=float)
+    h, w, _ = small.shape
+    sy, sx = np.mgrid[0:h, 0:w]
+    X_, Y_ = (sx + .5 - w / 2) / (w / 2), (sy + .5 - h / 2) / (h / 2)
+    small = posterize(small, 80, 6)
+    n = fbm(w, h, seed, base=4, octaves=4)
+    n = np.clip((n - .5) * 2.4 + .5, 0, 1)
+    r = (np.abs(X_) ** 2.3 + np.abs(Y_) ** 2.3) ** (1 / 2.3)
+    a = 1 - smooth(.55, 1.02, r + (n - .5) * .5)              # contorno irregular, comido por la bruma
+    a *= smooth(1, .74, np.abs(X_)) * smooth(1, .74, np.abs(Y_))   # nunca llega al borde del lienzo
+    a *= .78 + .22 * smooth(.25, .6, n)
+    a *= np.where(sy % 3 == 2, .8, 1)                        # barrido
+    lum_ = (small @ np.array([.3, .59, .11])) / 255
+    a *= .78 + .22 * smooth(.02, .35, lum_)                   # lo oscuro deja ver la pirámide
+    return rgba(small, np.round(a * 20) / 20 * 252)
+
+
+def glow_haze(col, seed):
+    """Luz que la proyección derrama en la bruma: manchas de humo iluminado en lugar de un óvalo liso."""
+    n = np.clip((fbm(W, H, seed, base=6, octaves=4) - .5) * 2.2 + .5, 0, 1)
+    d_ = np.hypot((xx - HOLO_CX) / 74, (yy - HOLO_CY) / 48)
+    a = np.clip(1 - d_, 0, 1) ** 1.5 * (.35 + .9 * n)
+    a = np.floor(a * 9 + bayer(H, W) + .5) / 9               # tramado: se funde sin escalones
+    return rgba(np.broadcast_to(np.array(col, float), (H, W, 3)), np.clip(a, 0, 1) * 200)
+
+
+def screen_keys(name, i):
+    """Opacidad de la escena i: aparece con un parpadeo, se sostiene y se funde con la siguiente."""
+    p0, p1, f = i * SP, (i + 1) * SP, 3.2
+    k = [(p0, 0), (p0 + f * .35, .55), (p0 + f * .5, .25), (p0 + f, 1), (p0 + SP * .55, 1), (p0 + SP * .55 + .35, .72), (p0 + SP * .55 + .7, 1), (p1, 1)]
+    k += [(p1 + f, 0)] if i < NS - 1 else []
+    if i == NS - 1:                                           # la última se apaga al empezar la vuelta siguiente
+        k = [(0, 1), (f, 0)] + k
+    else:
+        k = ([(0, 0)] if p0 > 0 else []) + k + [(100, 0)]
+    css.append(f"@keyframes {name}{{" + "".join(f"{p:.2f}%{{opacity:{o}}}" for p, o in k) + "}")
+
+
+for i, (make, hi) in enumerate(zip((holo_eye, holo_geisha, holo_unicorn, holo_desert), SCREENS)):
     k = nid("scr")
-    p0, p1 = i * SP, (i + 1) * SP
-    css.append(f"@keyframes {k}{{0%,100%{{opacity:0}}{max(p0 - .5, 0):.2f}%{{opacity:0}}{p0 + .01:.2f}%{{opacity:1}}"
-               f"{p0 + 1:.2f}%{{opacity:.3}}{p0 + 1.6:.2f}%{{opacity:1}}{p1 - .01:.2f}%{{opacity:1}}{p1:.2f}%{{opacity:0}}}}"
-               if i else
-               f"@keyframes {k}{{0%{{opacity:1}}{SP - .01:.2f}%{{opacity:1}}{SP:.2f}%,99.99%{{opacity:0}}100%{{opacity:1}}}}")
-    # halo de luz del cartel
-    defs.append(f'<radialGradient id="bh{i}"><stop offset="0" stop-color="{hexc(hi)}" stop-opacity=".38"/>'
-                f'<stop offset="1" stop-color="{hexc(hi)}" stop-opacity="0"/></radialGradient>')
-    body.append(f'<g style="animation:{k} {CYC}s infinite steps(1)">'
-                f'<ellipse cx="{bx + bw_ / 2}" cy="{by + bh_ / 2}" rx="38" ry="34" fill="url(#bh{i})"/>'
-                f'{image(full.astype(np.uint8))}</g>')
-body.append(rect(bx - 1, by - 1, bw_ + 2, 1, "#0c0b12") + rect(bx - 1, by + bh_, bw_ + 2, 1, "#0c0b12"))
+    screen_keys(k, i)
+    lay = hologram(make(), 400 + i * 10)
+    body.append(f'<g opacity="{1 if i == 0 else 0}" style="animation:{k} {CYC}s infinite linear">{image(glow_haze(hi, 440 + i))}'
+                f'<g transform="translate({HOLO_CX - HOLO_W / 2:g} {HOLO_CY - HOLO_H / 2:g}) scale({1 / HRES:.5f})">{image(lay, up=1)}</g></g>')
 
 body.append(rect(PYR_C - 1, PYR_TOP - 13, 2, 1, "#d23a44", ' style="animation:red 2.2s infinite steps(1)"'))
 body.append(flight(19, .68, 32, 4, False, .95))   # auto volador medio
@@ -581,16 +780,11 @@ for d, w_ in [(1, 1.0), (2, .8), (3, .45), (5, .2)]:
 top_edge = ((alpha > 0) & (np.roll(alpha, 1, 0) == 0)).astype(float) * .7
 rim = np.clip(np.maximum(left_edge, top_edge) * (lum > .08) * (ly < 100) * np.clip(1.2 - lx / CW, 0, 1), 0, 1)
 rim = np.round(rim * 3) / 3
-for i, (hi, _) in enumerate(SCREENS):
-    k = f"scr{[n for n in range(1, 100)][0]}"
+for i, hi in enumerate(SCREENS):
     lay = rgba(np.broadcast_to(np.array(hi, float), (CH, CW, 3)), rim * 230)
     lid = nid("rim")
-    p0, p1 = i * SP, (i + 1) * SP
-    if i == 0:
-        css.append(f"@keyframes {lid}{{0%,{SP - .01:.2f}%{{opacity:1}}{SP:.2f}%,99.99%{{opacity:0}}100%{{opacity:1}}}}")
-    else:
-        css.append(f"@keyframes {lid}{{0%,{p0 - .01:.2f}%{{opacity:0}}{p0:.2f}%,{p1 - .01:.2f}%{{opacity:1}}{p1:.2f}%,100%{{opacity:0}}}}")
-    body.append(f'<g style="animation:{lid} {CYC}s infinite steps(1)">{image(lay, CX, CY)}</g>')
+    screen_keys(lid, i)
+    body.append(f'<g opacity="{1 if i == 0 else 0}" style="animation:{lid} {CYC}s infinite linear">{image(lay, CX, CY)}</g>')
 
 # reflejo de la ciudad en los anteojos
 s = CH / cut.height
