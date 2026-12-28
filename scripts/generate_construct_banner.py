@@ -1687,20 +1687,8 @@ hyd = hydrant()
 # (va en su propia capa, ordenada por profundidad; ver más abajo)
 
 
-def lamp_post(px):
-    """Poste de alumbrado sobre la vereda de enfrente: caño con brillo y brazo."""
-    near[sl(30, GROUND + 2), sl(px, px + 2), :3] = (40, 48, 44); near[sl(30, GROUND + 2), sl(px, px + 2), 3] = 255
-    near[sl(30, GROUND + 2), px * S + 1:px * S + 2, :3] = (70, 80, 74)                 # brillo del caño
-    near[sl(30, 32), sl(px - 4, px + 6), :3] = (40, 48, 44); near[sl(30, 32), sl(px - 4, px + 6), 3] = 255
-    near[30 * S:30 * S + 1, sl(px - 4, px + 6), :3] = (70, 80, 74)
-    near[sl(32, 33), sl(px - 4, px - 1), :3] = (214, 218, 200); near[sl(32, 33), sl(px - 4, px - 1), 3] = 255   # luminaria
-
-
-for _ in range(3):                                                      # postes / farolas
-    px = random.choice([random.randrange(10, GX - 12), random.randrange(GX + GW + 8, W - 10)])
-    lamp_post(px)
-for px in (372, 468, 566):                                              # postes de la cuadra nueva
-    lamp_post(px)
+for _ in range(3):                                                      # (consumo aleatorio de las farolas anteriores: no mueve el resto)
+    random.choice([random.randrange(10, GX - 12), random.randrange(GX + GW + 8, W - 10)])
 
 
 # ---------- vegetación
@@ -2101,7 +2089,8 @@ for k_, (x, y, w_, h) in enumerate(tv_spots):
                         f'style="animation:tvfall {d_:.2f}s -{r_tv.uniform(0, d_):.2f}s infinite linear"/>')
 led_layer += f'<g clip-path="url(#tvclip)">{"".join(tv_parts)}</g>'
 led_layer = "".join(f'<g transform="translate({off} 0)">{led_layer}</g>' for off in (0, -TW))
-body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}">{led_layer}</g>')
+tile_track = track(TILE0, NEAR_SPEED, TW, 0, 0)
+body.append(f'<g style="{tile_track}">{led_layer}</g>')
 
 # Vereda con perspectiva: cada fila del suelo se escala por f(y) = (y - horizonte) / (cordón - horizonte)
 # alrededor del centro de la pantalla y se desplaza f(y) veces más rápido (paralaje). Así las juntas y
@@ -2726,6 +2715,110 @@ def road_vehicle(kind, length, col, dirn):
         letter(im, "OSIRIS", .345, y(.145), 2, (46, 62, 58)); letter(im, "COURIER", .345, y(.255), 1, (96, 60, 48))
     return im
 
+
+# ============================================================ mobiliario urbano: a HR x, con volumen y desgaste
+class Prop:
+    """Lienzo supermuestreado de un objeto de la calle. Unidades lógicas; y crece hacia abajo desde el borde superior."""
+
+    def __init__(self, w, h, seed=0):
+        self.k = HR * 4; self.w, self.h = w, h
+        self.im = Image.new("RGBA", (int(w * self.k), int(h * self.k)), (0, 0, 0, 0)); self.d = ImageDraw.Draw(self.im)
+        yy_, xx_ = np.mgrid[0:self.im.height, 0:self.im.width]
+        self.x, self.y = (xx_ + .5) / self.k, (yy_ + .5) / self.k
+        self.seed = seed
+
+    def P(self, pts):
+        return [(x * self.k, y * self.k) for x, y in pts]
+
+    def poly(self, pts, c):
+        self.d.polygon(self.P(pts), fill=c)
+
+    def box(self, x0, y0, x1, y1, c, r=0):
+        q = self.P([(x0, y0)])[0] + self.P([(x1, y1)])[0]
+        self.d.rounded_rectangle(q, radius=r * self.k, fill=c) if r else self.d.rectangle(q, fill=c)
+
+    def ln(self, pts, c, w=.2):
+        self.d.line(self.P(pts), fill=c, width=max(1, int(w * self.k)), joint="curve")
+
+    def ell(self, x, y, r, c, ry=None):
+        ry = ry or r; self.d.ellipse(self.P([(x - r, y - ry)])[0] + self.P([(x + r, y + ry)])[0], fill=c)
+
+    def paint(self, pts, col):
+        m = Image.new("L", self.im.size, 0); ImageDraw.Draw(m).polygon(self.P(pts), fill=255)
+        rgb = np.broadcast_to(np.clip(col, 0, 255), self.x.shape + (3,)).astype(np.uint8)
+        self.im.paste(Image.fromarray(rgb, "RGB"), (0, 0), m); self.d = ImageDraw.Draw(self.im)
+
+    def cyl(self, x0, y0, x1, y1, c, x0b=None, x1b=None):
+        """Cilindro vertical (o tronco de cono): luz a la izquierda, núcleo oscuro y rebote en el canto derecho."""
+        a, b = x0 if x0b is None else x0b, x1 if x1b is None else x1b
+        t_ = np.clip((self.y - y0) / max(1e-6, y1 - y0), 0, 1); l_, r_ = x0 + (a - x0) * t_, x1 + (b - x1) * t_
+        u = np.clip((self.x - l_) / np.maximum(r_ - l_, 1e-6), 0, 1)
+        g = np.interp(u, [0, .1, .24, .36, .6, .86, .95, 1], [.8, 1.25, 1.75, 1.25, .86, .5, .62, .5])
+        self.paint([(x0, y0), (x1, y0), (b, y1), (a, y1)], np.array(c, float) * g[..., None] + np.interp(u, [.12, .24, .36], [0, 26, 0])[..., None])
+
+    def wear(self, amount=.5, dirt=(44, 40, 34), low=0.0):
+        """Mugre y óxido en manchas; low: cuánto se acumula hacia abajo."""
+        n = _grime(self.x.shape, 26, self.seed + 900); n2 = _grime(self.x.shape, 9, self.seed + 901)
+        a = np.clip((n * .6 + n2 * .4 - .56) * 5, 0, 1) * amount + np.clip(self.y / self.h - .6, 0, 1) * low
+        q = np.asarray(self.im).astype(float).copy(); a = np.clip(a, 0, .85)[..., None]
+        q[..., :3] = q[..., :3] * (1 - a) + np.array(dirt, float) * a
+        self.im = Image.fromarray(q.astype(np.uint8), "RGBA"); self.d = ImageDraw.Draw(self.im)
+
+    def text(self, s, x, y, c, k=1, small=True):
+        """Rótulo en píxeles finales, centrado en x."""
+        px_, w_ = (list(mini_px(s, 0, 0)), len(s) * 4 - 1) if small else sign_px(s)
+        q = 4 * k; x0, y0 = int(x * HR - w_ * k / 2) * 4, int(y * HR) * 4
+        for a, b in px_:
+            self.d.rectangle([x0 + a * q, y0 + b * q, x0 + a * q + q - 1, y0 + b * q + q - 1], fill=c)
+
+    def done(self, colors=72):
+        return _hd(self.im, int(self.w * HR), int(self.h * HR), colors)
+
+
+FAR_BASE = AVE_TOP + 2.6                                 # pie de lo que está en la vereda de enfrente
+far_props = []                                           # (sprite, x, y) en el tile
+
+
+def both_tiles(svg):
+    return "".join(f'<g transform="translate({off} 0)">{svg}</g>' for off in (0, -TW))
+
+
+def bishop_lamp(arm):
+    """Farola neoyorquina de hierro fundido (bishop's crook). arm: -1 si el brazo cae a la izquierda, 1 a la derecha."""
+    p = Prop(17, 51, 3); iron, hi = (36, 44, 42), (104, 118, 112); cx = 3.4
+    p.cyl(cx - .62, 12, cx + .62, 37, iron, cx - .78, cx + .78)
+    for y in (13.4, 24.6, 36.2):                                     # anillos
+        p.cyl(cx - 1.15, y, cx + 1.15, y + .8, iron); p.ln([(cx - 1.1, y + .05), (cx + .7, y + .05)], hi, .16)
+    p.cyl(cx - .95, 37, cx + .95, 41.6, iron, cx - 1.5, cx + 1.5); p.cyl(cx - 1.75, 41.4, cx + 1.75, 42.4, iron)
+    p.cyl(cx - 1.55, 42.4, cx + 1.55, 48.2, iron, cx - 1.9, cx + 1.9)
+    for q in (-.9, -.1, .75):                                        # acanaladuras del pedestal
+        p.ln([(cx + q, 43), (cx + q * 1.2, 47.8)], (18, 22, 22), .16)
+    p.cyl(cx - 2.4, 48.2, cx + 2.4, 49.3, iron); p.cyl(cx - 3, 49.3, cx + 3, 50.7, iron); p.ln([(cx - 2.9, 49.35), (cx + 2, 49.35)], hi, .16)
+    t = np.linspace(0, 1, 40)                                        # el cayado
+    crook = [(cx, 13)] + [(cx + 4.6 - 4.6 * np.cos(np.pi * a), 6.6 - 5.4 * np.sin(np.pi * a) ** .9) for a in t] + [(cx + 9.2, 8)]
+    p.ln([(cx, 12.6), (cx, 6.4)], iron, 1.0); p.ln(crook[1:], iron, .95); p.ln([(x - .15, y - .22) for x, y in crook[3:34]], hi, .2)
+    volute = lambda x, y, r, s, n=1.6: [(x + s * r * (1 - a * .8) * np.cos(a * n * 2 * np.pi), y + r * (1 - a * .8) * np.sin(a * n * 2 * np.pi)) for a in np.linspace(0, 1, 34)]
+    p.ln(volute(cx + 2.5, 6.9, 1.9, -1), iron, .34); p.ln(volute(cx + 5.4, 4.6, 1.5, 1), iron, .3); p.ln([(cx + .3, 10.6), (cx + 1.6, 8.6)], iron, .34)
+    p.ell(cx, 5.7, .62, iron); p.ln([(cx - .1, 5.2), (cx - .1, 3.9)], iron, .3)
+    gx = cx + 9.2                                                    # farol: campana de chapa y globo
+    p.cyl(gx - .7, 7.6, gx + .7, 8.8, iron); p.paint([(gx - .8, 8.7), (gx + .8, 8.7), (gx + 2.7, 10.7), (gx - 2.7, 10.7)], np.array([44, 54, 51.]) * np.interp(p.x, [gx - 2.6, gx - 1, gx + 2.6], [1.5, 1.7, .6])[..., None])
+    p.ln([(gx - 2.8, 10.75), (gx + 2.8, 10.75)], (20, 25, 24), .32)
+    p.poly(_smooth([(gx - 2.2, 10.9), (gx + 2.2, 10.9), (gx + 1.8, 13.4), (gx, 14.6), (gx - 1.8, 13.4)], 6), (198, 202, 184)); p.poly(_smooth([(gx - 1.7, 11.1), (gx - .4, 11.1), (gx - .5, 13.2), (gx - 1.3, 12.9)], 5), (240, 242, 226))
+    p.ln([(gx + .7, 11), (gx + .6, 14.2)], (150, 156, 144), .16); p.ell(gx, 14.8, .32, iron)
+    p.box(cx - 1, 28.6, cx + .9, 31.6, (176, 172, 156)); p.ln([(cx - .7, 29.3), (cx + .6, 29.3)], (70, 68, 64), .18); p.ln([(cx - .7, 30), (cx + .4, 30)], (110, 106, 98), .14)   # volante pegado
+    p.wear(.25, (70, 58, 46), .2)
+    im = p.done(56)
+    return (im, cx) if arm > 0 else (flipped(im), 17 - cx)
+
+
+for lx_, arm_ in ((72, -1), (134, 1), (457, -1), (531.5, 1)):             # entre local y local: no tapan los carteles
+    im_, c_ = bishop_lamp(arm_); far_props.append((im_, lx_ - c_, FAR_BASE - lh(im_)))
+
+
+# (misma animación que la capa de los carteles: van pegadas a la vereda de enfrente)
+far_svg = "".join(f'<ellipse cx="{x + lw(im) / 2:.1f}" cy="{FAR_BASE - .1:.1f}" rx="{min(8, lw(im) * .42):.1f}" ry=".8" fill="#05080a" opacity=".35"/>' if lw(im) < 15 else "" for im, x, y in far_props)
+far_svg += "".join(image(im, x, y) for im, x, y in far_props) + ''
+body.append(f'<g style="{tile_track}"><g style="{WALK_VIS}">{both_tiles(far_svg)}</g></g>')
 
 # ------------------------------------------------ un auto dobla en la esquina y se pierde por la calle
 def eff(t):
