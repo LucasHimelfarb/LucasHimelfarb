@@ -1213,13 +1213,12 @@ body.append(f'<g clip-path="url(#{clip})" shape-rendering="auto"><g style="anima
 
 # ============================================================ 10. lluvia
 css.append(f"@keyframes rain{{from{{transform:translate(0,0)}}to{{transform:translate(-8px,{H}px)}}}}")
-for n, op, dur, ln in [(160, .16, 1.1, 3), (90, .26, .7, 5)]:
-    drops = []
+for n, op, dur, ln, sw in [(210, .15, .95, 4, .22), (130, .2, .7, 6.5, .3), (34, .2, .5, 11, .45)]:   # tres distancias: fina y lenta, media, y pocas gotas cerca
+    p = []
     for _ in range(n):
-        x, y = random.randrange(0, W + 8), random.randrange(0, H)
-        for dx, dy in [(0, 0), (8, -H)]:
-            drops.append(f'<rect x="{x + dx}" y="{y + dy}" width="1" height="{ln}"/>')
-    body.append(f'<g fill="#c8d4e8" opacity="{op}" style="animation:rain {dur}s infinite linear">{"".join(drops)}</g>')
+        x, y, l_ = random.uniform(0, W + 8), random.uniform(0, H), ln * random.uniform(.6, 1.2)
+        p += [f"M{x + dx:.1f} {y + dy:.1f}l{-l_ / 16:.2f} {l_:.1f}" for dx, dy in ((0, 0), (8, -H))]
+    body.append(f'<g style="animation:rain {dur}s infinite linear"><path d="{"".join(p)}" stroke="#c8d4e8" stroke-width="{sw}" opacity="{op}" shape-rendering="auto"/></g>')
 
 # ============================================================ 11. viñeta
 defs.append('<radialGradient id="vig" cx=".5" cy=".5" r=".75"><stop offset=".55" stop-color="#000" stop-opacity="0"/>'
