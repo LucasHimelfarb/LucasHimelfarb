@@ -3066,7 +3066,7 @@ def rim_light(im, col):
     return Image.fromarray(a.astype(np.uint8), "RGBA")
 
 
-HERO_N = 8                                               # cuadros de marcha
+HERO_N = 12                                              # cuadros de marcha: más que la multitud, para que el tapado ondee
 HERO_CW = .96                                            # ancho del lienzo (fracción del alto): entra el vuelo del tapado
 HERO_BOX = .62                                           # ancho nominal con el que se ubican en la escena
 WARDROBE = {
