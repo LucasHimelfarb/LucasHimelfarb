@@ -513,8 +513,8 @@ lum = (rgb @ np.array([.3, .59, .11])) / 255
 ly, lx = np.mgrid[0:CH, 0:CW]
 # luz principal desde la izquierda (la ciudad) y caída hacia abajo / derecha
 key = np.clip(1.18 - lx / CW * .7 - np.clip((ly - 70) / 60, 0, 1) * .55, .2, 1.1)
-graded = ramp(lum * key, [(0, (6, 7, 12)), (.18, (22, 18, 30)), (.38, (70, 44, 56)),
-                          (.6, (160, 96, 84)), (.85, (236, 178, 138)), (1, (255, 214, 176))])
+graded = ramp(lum * key, [(0, (6, 8, 12)), (.18, (18, 23, 31)), (.38, (52, 54, 61)),
+                          (.6, (124, 104, 95)), (.85, (204, 172, 148)), (1, (232, 210, 188))])
 graded = lerp(graded, rgb * key[..., None], .22)
 graded = posterize(graded, 28, strength=10)
 body.append(image(rgba(graded, alpha * 255), CX, CY))
@@ -550,8 +550,8 @@ gl = np.zeros((CH, CW, 4))
 for d in range(-30, 30):
     m = (lx - ly == d) | (lx - ly == d + 1)
     if d in (0, 1, 2):
-        gl[m & (lens > 0)] = (255, 236, 220, 120)
-lens_tint = rgba(np.broadcast_to(np.array([255, 150, 110], float), (CH, CW, 3)), lens * 40)
+        gl[m & (lens > 0)] = (222, 234, 240, 120)
+lens_tint = rgba(np.broadcast_to(np.array([150, 188, 204], float), (CH, CW, 3)), lens * 40)
 body.append(image(lens_tint, CX, CY))
 clip = nid("lc")
 defs.append(f'<clipPath id="{clip}"><rect x="{CX + LX0}" y="{CY + LY0}" width="{LX1 - LX0}" height="{LY1 - LY0}"/></clipPath>')
