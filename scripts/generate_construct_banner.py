@@ -3128,14 +3128,172 @@ def no_parking_sign(h, res=S):
     return _finish(big, w * res, (h + 1) * res)
 
 
+# ------------------------------------------------ autos estacionados (primer plano): a HR x, con reflejos que siguen la chapa
+def _hd(im, w, h, colors):
+    """Reduce, limita la paleta y deja el sprite listo para image() con su propia escala."""
+    a = np.asarray(_finish(im, w, h)).copy()
+    m = a[..., 3] > 0
+    a[..., :3] = posterize(np.where(m[..., None], a[..., :3], a[m][:, :3].mean(0)).astype(float), colors, 3)
+    out = Image.fromarray(a, "RGBA"); out.info = dict(res=HR)
+    return out
+
+
+CAR_PAD = .24                                            # aire arriba del techo (barral, antenas), en altos de auto
+
+
+def parked_car(length, body, police=False):
+    """Sedán grande de los 90 de perfil, mirando a la izquierda. police: blanco y negro, con todo el equipo."""
+    K = 4; k = HR * K
+    L, Hh = length * k, length * .31 * k
+    pad = CAR_PAD * Hh
+    size = (int(L), int(Hh + pad + 2 * k))
+    im = Image.new("RGBA", size, (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    P = lambda pts: [(x * L, y * Hh + pad) for x, y in pts]
+    poly = lambda pts, c: d.polygon(P(pts), fill=c)
+    box = lambda x0, y0, x1, y1, c: d.rectangle(P([(x0, y0)])[0] + P([(x1, y1)])[0], fill=c)
+    rbox = lambda x0, y0, x1, y1, r, c: d.rounded_rectangle(P([(x0, y0)])[0] + P([(x1, y1)])[0], radius=r * Hh, fill=c)
+    ln = lambda pts, c, w=1.0: d.line(P(pts), fill=c, width=max(1, int(w * K)), joint="curve")
+    ell = lambda x, y, r, c: d.ellipse([x * L - r * Hh, y * Hh + pad - r * Hh, x * L + r * Hh, y * Hh + pad + r * Hh], fill=c)
+    yy_, xx_ = np.mgrid[0:size[1], 0:size[0]]
+    fx, fy = (xx_ + .5) / L, (yy_ + .5 - pad) / Hh
+
+    def paint(pts, col):
+        """Rellena el polígono con un campo de color (alto, ancho, 3)."""
+        nonlocal im, d
+        m = Image.new("L", size, 0); ImageDraw.Draw(m).polygon(P(pts), fill=255)
+        im.paste(Image.fromarray(np.clip(col, 0, 255).astype(np.uint8), "RGB"), (0, 0), m); d = ImageDraw.Draw(im)
+
+    crv = _smooth_open
+    hood = crv([(.0, .6), (.006, .5), (.028, .452), (.1, .412), (.2, .385), (.3, .362)], 8)
+    roof = crv([(.3, .362), (.36, .235), (.418, .115), (.46, .066), (.53, .042), (.6, .042), (.665, .068), (.715, .14), (.76, .24), (.806, .33)], 8)
+    trunk = crv([(.806, .33), (.86, .338), (.95, .356), (.985, .388), (.998, .46), (1, .56), (.996, .68), (.98, .775), (.95, .8)], 8)
+    shell = hood + roof + trunk + [(.05, .8), (.012, .77), (.0, .7)]
+    bx_, by_ = np.array(hood + [(.3, .362), (.806, .33)] + trunk[:-10]).T
+    o_ = np.argsort(bx_); top = np.interp(fx, bx_[o_], by_[o_])                       # hombro de la chapa, columna por columna
+    v = np.clip((fy - top) / (.8 - top), 0, 1)
+    # reflejos: cielo sobre el hombro, línea de horizonte (la vereda de enfrente), panza que devuelve el asfalto
+    stops = [(0, 1.9), (.05, 1.65), (.12, 1.2), (.24, 1.0), (.3, 1.42), (.36, 1.15), (.5, .88), (.62, .7), (.66, .95), (.78, .72), (.9, .5), (1, .32)]
+    g = np.interp(v, *zip(*stops)); lift = np.interp(v, [0, .06, .14, .28, .33, .42, 1], [70, 46, 12, 6, 30, 8, 0])
+    g = g + .05 * np.sin(fx * 23) * np.exp(-((v - .3) / .07) ** 2)
+    paint_ = lambda c, a=1.0: np.array(c, float) * g[..., None] + lift[..., None] * np.array([.9, 1.0, 1.02]) * a
+    box(.05, .72, .95, .87, (9, 10, 11)); box(.3, .85, .7, .885, (16, 17, 18)); rbox(.86, .84, .945, .872, .012, (70, 72, 72))        # bajos y escape
+    paint(shell, paint_(body))
+    # techo y parantes: luz de cielo arriba, que cae hacia atrás
+    rt = np.interp(fy, [.04, .07, .12, .36], [2.1, 1.35, 1.0, .82])
+    paint(roof + [(.806, .36), (.3, .37)], np.array(body, float) * rt[..., None] + np.interp(fy, [.04, .075, .2], [84, 26, 6])[..., None])
+    ln(crv([(.418, .118), (.46, .07), (.53, .047), (.6, .047), (.665, .073), (.715, .145)], 8), _sh(body, 1.6, 90), 1.3)
+    if police:                                                                         # las cuatro puertas, blancas
+        paint([(.338, .372), (.34, .7), (.352, .775), (.712, .775), (.728, .62), (.742, .5), (.742, .342)],
+              np.array([206, 210, 206.]) * np.interp(v, [0, .06, .24, .3, .5, .62, .66, .8, 1], [1.12, 1.1, .97, 1.12, .95, .8, .92, .74, .5])[..., None])
+    # vidrios: marco negro, cielo arriba, interior en penumbra, reflejos en diagonal
+    sky = np.interp(fy, [.06, .14, .22, .36], [1.0, .62, .3, .16])
+    sheen = np.exp(-(((fx * 2.6 + fy * .62) % .33 - .12) / .018) ** 2) * .35 + np.exp(-(((fx * 2.6 + fy * .62) % .33 - .165) / .007) ** 2) * .3
+    gl = np.array([22, 28, 31.]) + sky[..., None] * np.array([106, 124, 126.])
+    wins = [[(.375, .335), (.408, .215), (.442, .118), (.468, .092), (.53, .076), (.533, .335)],
+            [(.553, .335), (.55, .075), (.6, .075), (.652, .098), (.676, .16), (.692, .335)], [(.705, .335), (.69, .168), (.704, .162), (.752, .318), (.75, .335)]]
+    poly([(.318, .358), (.362, .235), (.42, .115), (.436, .108), (.38, .235), (.342, .356)], (12, 14, 15))
+    paint([(.324, .354), (.366, .235), (.42, .122), (.429, .118), (.376, .235), (.338, .353)], gl * 1.25)           # parabrisas, casi de canto
+    paint([(.716, .15), (.722, .158), (.795, .326), (.785, .328)], gl * 1.1)                                          # luneta
+    for w_ in wins:
+        cx_, cy_ = np.mean(w_, 0); poly([(cx_ + (x - cx_) * 1.06, cy_ + (y - cy_) * 1.09) for x, y in w_], (11, 12, 13)); paint(w_, gl)
+    dk, dk2 = (13, 16, 18), (30, 35, 37)
+    for hx in (.475, .612):                                                            # butacas
+        poly([(hx, .345), (hx + .008, .2), (hx + .014, .16), (hx + .036, .16), (hx + .046, .345)], dk); ln([(hx + .012, .17), (hx + .004, .33)], dk2, .8)
+    ln(crv([(.398, .3), (.408, .255), (.42, .27)], 5), dk, 2)                          # volante
+    if police:
+        ln([(.527, .09), (.53, .335)], (52, 58, 60), 1.6)                              # reja divisoria
+        for q in np.arange(.56, .69, .012):
+            ln([(q, .1), (q, .33)], (40, 46, 48), .6)
+        poly([(.404, .345), (.41, .312), (.436, .306), (.438, .345)], (20, 24, 26)); poly([(.412, .333), (.415, .315), (.433, .311), (.434, .33)], (96, 160, 150))      # computadora de a bordo
+        poly([(.44, .345), (.446, .262), (.458, .236), (.482, .24), (.494, .345)], dk); ell(.466, .195, .044, dk); poly([(.449, .18), (.452, .146), (.482, .142), (.484, .178)], dk); poly([(.452, .176), (.438, .186), (.452, .188)], dk)   # compañero al volante
+    for w_ in wins:
+        m = Image.new("L", size, 0); ImageDraw.Draw(m).polygon(P(w_), fill=255)
+        a_ = (np.asarray(m) > 0) * sheen * np.interp(fy, [.08, .34], [1, .5]) * 255
+        im.paste(Image.new("RGB", size, (168, 188, 188)), (0, 0), Image.fromarray(a_.astype(np.uint8))); d = ImageDraw.Draw(im)
+    trim = (18, 20, 21)
+    ln([(.33, .362), (.76, .342)], trim, 2.2); ln([(.335, .353), (.755, .333)], (132, 140, 140), .8)                   # burlete y moldura
+    # juntas, manijas, bagueta y tapas
+    seam = _sh(body, .3) if not police else (74, 80, 82)
+    for pts in ([(.336, .372), (.337, .66), (.352, .775)], [(.542, .352), (.543, .775)], [(.746, .345), (.745, .5), (.73, .62)]):
+        ln(crv(pts, 6), _sh(body, .25), 1.5)
+    ln([(.546, .36), (.547, .77)], _sh(body, 1.5, 30) if not police else (228, 232, 228), .8); ln([(.352, .776), (.712, .776)], (12, 13, 14), 1.4)
+    for hx in (.488, .672):
+        rbox(hx, .402, hx + .036, .43, .008, (24, 26, 27)); ln([(hx + .002, .404), (hx + .034, .403)], (170, 176, 174), .8)
+    for x0, x1 in ((.0, .122), (.262, .7), (.846, 1.0)):
+        ln([(x0, .612), (x1, .612)], trim, 3.4); ln([(x0, .6), (x1, .6)], _sh(body, 1.4, 60), .8)
+    ln(crv([(.032, .46), (.12, .425), (.31, .378)], 6), _sh(body, .3), 1.1); ln([(.83, .35), (.835, .372), (.985, .398)], _sh(body, .3), 1.1); ln([(.868, .43), (.9, .43), (.9, .5), (.868, .5), (.868, .43)], _sh(body, .4), .8)
+    poly([(.334, .372), (.336, .3), (.347, .286), (.366, .292), (.37, .35), (.352, .37)], _sh(body, .7, 4)); ln([(.337, .3), (.347, .288), (.365, .294)], _sh(body, 1.6, 60), 1)            # espejo
+    # frente: óptica envolvente, giro ámbar, paragolpes. Cola: faro partido y patente
+    poly([(.004, .52), (.012, .47), (.05, .462), (.082, .468), (.082, .54), (.006, .555)], (20, 22, 23)); poly([(.007, .518), (.014, .48), (.05, .472), (.057, .474), (.057, .538), (.009, .546)], (206, 212, 204))
+    poly([(.012, .5), (.02, .485), (.05, .479), (.05, .495)], (248, 250, 240)); poly([(.06, .475), (.079, .478), (.079, .533), (.06, .536)], (190, 116, 44)); ln([(.034, .48), (.034, .54)], (140, 148, 146), .8)
+    poly([(.956, .42), (.992, .43), (.998, .47), (.999, .55), (.956, .552)], (34, 12, 14)); poly([(.959, .43), (.99, .438), (.995, .482), (.959, .48)], (176, 32, 36)); poly([(.962, .436), (.986, .442), (.988, .452), (.962, .448)], (238, 110, 100))
+    poly([(.959, .49), (.996, .492), (.996, .515), (.959, .514)], (204, 198, 186)); poly([(.959, .522), (.997, .524), (.996, .546), (.959, .545)], (150, 26, 30))
+    bump = _sh(body, 1.0) if not police else (30, 32, 34)
+    poly(crv([(-.0, .63), (.004, .72), (.02, .765), (.09, .775), (.112, .7), (.112, .63)], 5), bump); poly(crv([(1.0, .63), (.997, .72), (.982, .765), (.89, .775), (.872, .7), (.868, .63)], 5), bump)
+    for a_, b_ in ((.002, .11), (.872, .998)):
+        ln([(a_, .637), (b_, .637)], _sh(bump, 1.4, 60), 1.1); ln([(a_ + .004, .69), (b_ - .002, .69)], (12, 13, 14), 2.6)
+    # ruedas
+    for wx in (.196, .776):
+        wy, r = .79, .2
+        d.pieslice([wx * L - r * 1.27 * Hh, wy * Hh + pad - r * 1.27 * Hh, wx * L + r * 1.27 * Hh, wy * Hh + pad + r * 1.27 * Hh], 182, 358, fill=_sh(body, 1.3, 26))
+        d.pieslice([wx * L - r * 1.2 * Hh, wy * Hh + pad - r * 1.2 * Hh, wx * L + r * 1.2 * Hh, wy * Hh + pad + r * 1.2 * Hh], 178, 362, fill=(7, 8, 9))
+        ell(wx, wy, r, (22, 23, 24)); ell(wx, wy, r * .95, (38, 40, 41)); ell(wx, wy, r * .84, (27, 28, 29)); ell(wx, wy, r * .7, (12, 13, 14))
+        d.arc([wx * L - r * .9 * Hh, wy * Hh + pad - r * .9 * Hh, wx * L + r * .9 * Hh, wy * Hh + pad + r * .9 * Hh], 200, 300, fill=(66, 70, 71), width=K)
+        if police:                                                                     # llanta de chapa negra con taza cromada
+            ell(wx, wy, r * .66, (62, 66, 68)); ell(wx, wy, r * .6, (36, 38, 40))
+            for i_ in range(10):
+                t = i_ * np.pi / 5; ell(wx + np.cos(t) * r * .47 * Hh / L, wy + np.sin(t) * r * .47, r * .075, (9, 10, 11))
+            ell(wx, wy, r * .33, (108, 114, 115)); ell(wx, wy, r * .28, (164, 170, 168)); ell(wx - .003, wy - .018, r * .17, (226, 230, 224)); ell(wx + .003, wy + .016, r * .13, (116, 122, 124))
+        else:                                                                          # llanta de aleación
+            ell(wx, wy, r * .67, (150, 155, 154)); ell(wx, wy, r * .6, (30, 32, 34))
+            for i_ in range(10):
+                t = i_ * np.pi / 5; limb(d, P([(wx, wy)])[0], P([(wx + np.cos(t) * r * .6 * Hh / L, wy + np.sin(t) * r * .6)])[0], r * .16 * Hh, r * .11 * Hh, (158, 163, 161) if np.sin(t) < .3 else (112, 118, 118))
+            ell(wx, wy, r * .17, (92, 97, 98)); ell(wx, wy, r * .1, (180, 184, 180))
+    if police:
+        # defensa delantera de caño y goma
+        for x in (-.0, .014):
+            ln([(x + .004, .5), (x + .002, .79)], (18, 20, 21), 3.4); ln([(x + .002, .505), (x, .785)], (96, 102, 103), .9)
+        ln([(.0, .56), (.03, .56)], (22, 24, 25), 2.6); ln([(.0, .73), (.03, .73)], (22, 24, 25), 2.6)
+        # reflector cromado en el parante y antenas
+        ln([(.352, .3), (.362, .27)], (90, 96, 97), 1.6); ell(.352, .262, .042, (46, 50, 52)); ell(.35, .26, .034, (150, 157, 156)); ell(.346, .252, .016, (236, 240, 234))
+        ln([(.88, .345), (.9, -.16)], (30, 33, 34), .9); ln([(.7, .1), (.712, -.12)], (30, 33, 34), .8); box(.876, .33, .886, .35, (24, 26, 27))
+        # barral: soporte, base de aluminio y módulos con lente facetada
+        for x in (.484, .606):
+            poly([(x, .055), (x + .004, .0), (x + .018, .0), (x + .022, .052)], (24, 26, 28))
+        rbox(.458, -.022, .642, .016, .012, (36, 39, 42)); ln([(.462, -.016), (.638, -.016)], (138, 146, 148), 1)
+        poly([(.462, -.022), (.468, -.1), (.478, -.118), (.622, -.118), (.632, -.1), (.638, -.022)], (22, 24, 28))
+        for x0, x1, c in ((.47, .518, (118, 26, 34)), (.522, .54, (170, 176, 172)), (.544, .556, (34, 36, 40)), (.56, .578, (170, 176, 172)), (.582, .63, (30, 50, 118))):
+            poly([(x0, -.03), (x0 + .002, -.1), (x1 - .002, -.1), (x1, -.03)], c); poly([(x0 + .002, -.1), (x1 - .002, -.1), (x1 - .002, -.082), (x0 + .002, -.082)], _sh(c, 1.6, 30))
+            for q in np.arange(x0 + .007, x1 - .003, .007):
+                ln([(q, -.096), (q, -.034)], _sh(c, .6), .7)
+        ln([(.478, -.116), (.622, -.116)], (150, 158, 160), .8)
+    return _hd(im, int(L / K), size[1] // K, 110 if police else 80)
+
+
+def patrol_car(length):
+    """Patrullero mirando a la derecha, con los rótulos puestos después de espejar (para que se lean)."""
+    im = parked_car(length, (30, 33, 37), police=True).transpose(Image.FLIP_LEFT_RIGHT); d = ImageDraw.Draw(im)
+    Hh, L, pad = length * .31 * HR, length * HR, CAR_PAD * length * .31 * HR
+
+    def put(px_, x, y, k, col):
+        for a_, b_ in px_:
+            d.rectangle([x + a_ * k, y + b_ * k, x + a_ * k + k - 1, y + b_ * k + k - 1], fill=col)
+    pts, w_ = sign_px("POLICE")
+    x, y = int(L * .458 - w_ * 1.5), int(pad + Hh * .447)
+    put(pts, x, y, 3, (30, 40, 66))
+    put(list(mini_px("101", 0, 0)), int(L * .72), int(pad + Hh * .475), 2, (176, 180, 174))             # número de móvil
+    put(list(mini_px("911", 0, 0)), int(L * .127), int(pad + Hh * .52), 2, (176, 180, 174))
+    # escudo dorado en la puerta delantera, bajo la bagueta
+    cx, cy = L * .612, pad + Hh * .688
+    d.polygon([(cx - 7, cy - 7), (cx, cy - 9), (cx + 7, cy - 7), (cx + 6, cy + 2), (cx, cy + 8), (cx - 6, cy + 2)], fill=(150, 122, 62)); d.polygon([(cx - 4, cy - 5), (cx, cy - 6), (cx + 4, cy - 5), (cx + 3, cy + 1), (cx, cy + 4), (cx - 3, cy + 1)], fill=(34, 46, 76))
+    im.info = dict(res=HR)
+    return im
+
+
 PCL, VCL = 80, 76                                        # largo del patrullero y del infractor
 PCX = GX + GW + 8                                        # pasada la esquina (cruza la costura del tile)
 PBASE = GROUND                                           # ruedas contra el cordón
-pcar = vehicle_side(PCL, (26, 28, 32), "police").transpose(Image.FLIP_LEFT_RIGHT)   # mira a la derecha
-_pd = ImageDraw.Draw(pcar)                               # rótulo (después de espejar, para que se lea)
-_px0, _py0 = round(pcar.width * .335), round(pcar.height * .535)
-for _x, _y in mini_px("POLICE", 0, 0):
-    _pd.rectangle([_px0 + _x * 2, _py0 + _y * 2, _px0 + _x * 2 + 1, _py0 + _y * 2 + 1], fill=(34, 40, 46))
+pcar = patrol_car(PCL)                                   # mira a la derecha
 car_h = PCL * .31
 OH = round(car_h * 1.75 / 1.45)                          # alto del oficial a escala del auto
 ofr = [officer_writing(OH, k) for k in range(4)]
@@ -3148,10 +3306,9 @@ vcar = vehicle_side(VCL, (122, 34, 40), "sedan").transpose(Image.FLIP_LEFT_RIGHT
 v_y = PBASE - lh(vcar) + 2
 sign = no_parking_sign(40)
 SX, SY = VCX + VCL - 16, GROUND + 4 - lh(sign)       # en la vereda, junto al cordón, frente al infractor
-_hh = PCL * .31 * VS * S
-_tp = int(_hh * .14)
-bar_y0, bar_y1 = p_y + (_tp - _hh * .075) / (VS * S), p_y + (_tp + _hh * .0) / (VS * S)
-bar_xb, bar_xm, bar_xr = PCX + PCL * (1 - .63), PCX + PCL * (1 - .55), PCX + PCL * (1 - .47)
+_yb = lambda q: p_y + (CAR_PAD + q) * PCL * .31           # alto del auto -> escena
+bar_y0, bar_y1 = _yb(-.1), _yb(-.03)
+bar_xb, bar_xm, bar_xr = PCX + PCL * (1 - .63), PCX + PCL * (1 - .55), PCX + PCL * (1 - .47)         # azul a la izquierda, rojo a la derecha
 defs.append('<radialGradient id="sirR"><stop offset="0" stop-color="#e0333f" stop-opacity=".75"/>'
             '<stop offset="1" stop-color="#e0333f" stop-opacity="0"/></radialGradient>'
             '<radialGradient id="sirB"><stop offset="0" stop-color="#3f6fe0" stop-opacity=".75"/>'
@@ -3165,27 +3322,19 @@ for k in range(4):                                       # escritura: 4 cuadros 
 bh_ = bar_y1 - bar_y0
 siren = (f'<g style="animation:sirB .9s infinite steps(1)">'
          f'<ellipse cx="{(bar_xb + bar_xm) / 2:.1f}" cy="{bar_y0 + bh_ / 2:.1f}" rx="13" ry="8" fill="url(#sirB)"/>'
-         f'<rect x="{bar_xb:.1f}" y="{bar_y0:.1f}" width="{bar_xm - bar_xb:.1f}" height="{bh_:.1f}" fill="#d4e0ff"/></g>'
+         f'<rect x="{bar_xb:.1f}" y="{bar_y0:.1f}" width="{PCL * .048:.1f}" height="{bh_:.1f}" fill="#d4e0ff"/></g>'
          f'<g style="animation:sirR .9s infinite steps(1)">'
          f'<ellipse cx="{(bar_xm + bar_xr) / 2:.1f}" cy="{bar_y0 + bh_ / 2:.1f}" rx="13" ry="8" fill="url(#sirR)"/>'
-         f'<rect x="{bar_xm:.1f}" y="{bar_y0:.1f}" width="{bar_xr - bar_xm:.1f}" height="{bh_:.1f}" fill="#ffd0d4"/></g>')
+         f'<rect x="{bar_xr - PCL * .048:.1f}" y="{bar_y0:.1f}" width="{PCL * .048:.1f}" height="{bh_:.1f}" fill="#ffd0d4"/></g>')
 writing = "".join(f'<g opacity="{1 if k == 0 else 0}" style="animation:wr{k} 1.6s infinite steps(1)">'
                   f'{image(ofr[k], o_x, o_y)}</g>' for k in range(4))
-scene = (f'<g style="{WALK_VIS}">{image(pcar, PCX, p_y)}{image(vcar, VCX, v_y)}{writing}{siren}'
+_floor = "".join(f'<ellipse cx="{x_ + l_ / 2:.1f}" cy="{PBASE - .2}" rx="{l_ * .49:.1f}" ry="1.8" fill="#04070a" opacity=".62"/>' for x_, l_ in ((PCX, PCL), (VCX, VCL)))
+scene = (f'<g style="{WALK_VIS}">{_floor}{image(pcar, PCX, p_y)}{image(vcar, VCX, v_y)}{writing}{siren}'
          f'{image(sign, SX, SY)}</g>'
          f'<g opacity="0" style="{FRZ_VIS}">{image(frozen(pcar), PCX, p_y)}{image(frozen(vcar), VCX, v_y)}'
          f'{image(frozen(ofr[0]), o_x, o_y)}{image(frozen(sign), SX, SY)}</g>')
 patrol = "".join(f'<g transform="translate({off} 0)">{scene}</g>' for off in (0, -TW))
 body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}">{patrol}</g>')
-
-def _hd(im, w, h, colors):
-    """Reduce, limita la paleta y deja el sprite listo para image() con su propia escala."""
-    a = np.asarray(_finish(im, w, h)).copy()
-    m = a[..., 3] > 0
-    a[..., :3] = posterize(np.where(m[..., None], a[..., :3], a[m][:, :3].mean(0)).astype(float), colors, 3)
-    out = Image.fromarray(a, "RGBA"); out.info = dict(res=HR)
-    return out
-
 
 # ============================================================ contenedor de basura (cuadra larga)
 def _grime(shape, cell, seed):
