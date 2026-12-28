@@ -119,16 +119,16 @@ yy, xx = np.mgrid[0:H, 0:W]
 HORIZON = 98
 
 # ============================================================ 1. cielo + smog
-sky = ramp(yy / H, [(0, (5, 6, 14)), (.28, (14, 13, 30)), (.5, (44, 24, 44)),
-                    (.68, (128, 58, 46)), (.78, (196, 98, 52)), (1, (120, 52, 40))])
+sky = ramp(yy / H, [(0, (4, 7, 12)), (.28, (10, 17, 26)), (.5, (22, 35, 47)),
+                    (.68, (54, 72, 81)), (.78, (118, 112, 98)), (1, (58, 66, 70))])
 clouds = fbm(W, H, 11, base=5)
 band = np.exp(-((yy - 52) / 26) ** 2)
-sky += (clouds[..., None] - .45) * band[..., None] * np.array([120, 60, 50])
-sky += np.clip(clouds - .55, 0, 1)[..., None] * (yy < 40)[..., None] * np.array([40, 44, 70])
+sky += (clouds[..., None] - .45) * band[..., None] * np.array([52, 68, 80])
+sky += np.clip(clouds - .55, 0, 1)[..., None] * (yy < 40)[..., None] * np.array([30, 40, 52])
 
 
 def haze_col(y):
-    return ramp(np.clip((y - 30) / (H - 30), 0, 1), [(0, (40, 26, 44)), (.6, (150, 72, 48)), (1, (110, 48, 40))])
+    return ramp(np.clip((y - 30) / (H - 30), 0, 1), [(0, (22, 32, 42)), (.6, (72, 84, 89)), (1, (50, 58, 62))])
 
 
 # ============================================================ siluetas futuristas
@@ -194,13 +194,13 @@ for sx in [24, 66, 118]:
     stacks.append(sx)
 stacks = sorted(set([24, 66, 118]))
 
-far_col = lerp(np.array([30, 20, 34]), haze_col(yy), .55)
+far_col = lerp(np.array([16, 24, 32]), haze_col(yy), .55)
 scene = np.where(far[..., None] > 0, far_col, sky)
-lights_col = np.array([255, 170, 90])
+lights_col = np.array([214, 178, 122])
 scene = np.where(far_lights[..., None] > 0, lerp(far_col, lights_col, far_lights[..., None] * .7), scene)
 
 # resplandor del horizonte sobre todo
-glow = np.exp(-((yy - HORIZON) / 18) ** 2)[..., None] * np.array([70, 30, 12])
+glow = np.exp(-((yy - HORIZON) / 18) ** 2)[..., None] * np.array([40, 34, 22])
 scene = scene + glow * .6
 layer_bg = posterize(scene, 40)
 body.append(image(rgba(layer_bg, np.full((H, W), 255))))
@@ -209,15 +209,15 @@ body.append(image(rgba(layer_bg, np.full((H, W), 255))))
 css.append("@keyframes flare{0%,100%{transform:scaleY(.2);opacity:.2}8%{transform:scaleY(1);opacity:1}"
            "18%{transform:scaleY(.7);opacity:.9}30%{transform:scaleY(.1);opacity:0}}"
            "@keyframes fglow{0%,100%{opacity:.05}8%{opacity:.45}25%{opacity:.1}}")
-defs.append('<radialGradient id="fg"><stop offset="0" stop-color="#ffb060" stop-opacity=".9"/>'
-            '<stop offset="1" stop-color="#ff6020" stop-opacity="0"/></radialGradient>')
+defs.append('<radialGradient id="fg"><stop offset="0" stop-color="#d9a066" stop-opacity=".9"/>'
+            '<stop offset="1" stop-color="#a8623a" stop-opacity="0"/></radialGradient>')
 for i, sx in enumerate(stacks):
     dur, dl = random.uniform(5, 8), random.uniform(0, 5)
     top = HORIZON - 14
     body.append(f'<ellipse cx="{sx + 1}" cy="{top - 4}" rx="16" ry="12" fill="url(#fg)" '
                 f'style="animation:fglow {dur:.1f}s {dl:.1f}s infinite"/>')
-    flame = (rect(sx, top - 3, 2, 3, "#ffe7a0") + rect(sx - 1, top - 7, 4, 4, "#ffb050")
-             + rect(sx, top - 11, 2, 4, "#ff7a30") + rect(sx + 1, top - 13, 1, 2, "#e04a20"))
+    flame = (rect(sx, top - 3, 2, 3, "#f0dcb0") + rect(sx - 1, top - 7, 4, 4, "#d9a860")
+             + rect(sx, top - 11, 2, 4, "#b87840") + rect(sx + 1, top - 13, 1, 2, "#8a5234"))
     body.append(f'<g style="transform-origin:{sx + 1}px {top}px;animation:flare {dur:.1f}s {dl:.1f}s infinite">{flame}</g>')
 
 # ============================================================ 4. reflectores desde la ciudad
@@ -301,7 +301,7 @@ for lane, (ly, n, dur) in enumerate([(30, 5, 34), (44, 6, 28), (58, 4, 22)]):
         a, b = (-4, W + 4) if ltr else (W + 4, -4)
         dy = random.randint(-2, 2)
         css.append(f"@keyframes {k}{{from{{transform:translate({a}px,{ly + dy}px)}}to{{transform:translate({b}px,{ly + dy}px)}}}}")
-        col = "#ffe2b0" if ltr else "#ff4a5a"
+        col = "#dcd0b4" if ltr else "#b0484c"
         body.append(f'<g opacity="{.35 + lane * .15:.2f}" style="transform:translate({a}px,{ly}px);'
                     f'animation:{k} {dur * random.uniform(.8, 1.3):.1f}s {-random.uniform(0, dur):.1f}s infinite linear">'
                     f'{rect(0, 0, 2, 1, col)}</g>')
@@ -323,7 +323,7 @@ def fog_layer(y0, y1, seed, color, maxa, dur, rev=False):
     return f'<g style="animation:{k} {dur}s infinite linear">{img}{img2}</g>'
 
 
-body.append(fog_layer(70, 112, 31, (170, 92, 70), .35, 90))
+body.append(fog_layer(70, 112, 31, (98, 114, 122), .35, 90))
 
 # ============================================================ 6. edificios medios
 mid = np.zeros((H, W)); mid_rgb = np.zeros((H, W, 3)); flick = np.zeros((H, W, 4))
