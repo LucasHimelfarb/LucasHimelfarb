@@ -519,14 +519,21 @@ for i, sx in enumerate(stacks):
     body.append(f'<g opacity="0" style="transform-origin:{sx + 1}px {top}px;animation:flare {dur:.1f}s {-dl:.1f}s infinite">{fr}</g>')
 
 # ============================================================ 4. reflectores desde la ciudad
-defs.append('<linearGradient id="sl" x1="0" y1="1" x2="0" y2="0">'
-            '<stop offset="0" stop-color="#d8e8ff" stop-opacity=".22"/>'
-            '<stop offset="1" stop-color="#d8e8ff" stop-opacity="0"/></linearGradient>')
+def beam(length, w0, w1, seed, peak, res=2, color=(208, 222, 236)):
+    """Haz de luz visto a través de la bruma, hacia +x: centro denso, bordes que se deshacen, humo adentro."""
+    h2 = w1 * 1.5; w_, h_ = round(length * res), round(2 * h2 * res); y, x = np.mgrid[0:h_, 0:w_]; t = (x + .5) / w_; y = (y + .5) / res - h2
+    s = w0 + (w1 - w0) * t; q = np.abs(y) / s
+    n = np.clip((fbm(w_, h_, seed, base=7, octaves=4) - .5) * 2.2 + .5, 0, 1)
+    a = (.62 * np.exp(-(q / .62) ** 2) + .38 * np.exp(-(q / .26) ** 2)) * (1 - t) ** 1.5 * (1 - (1 - np.minimum(1, t * 14)) * .3) * (.5 + .75 * n)
+    return f'<g transform="translate(0 {-h2:g}) scale({1 / res:g})">{image(rgba(np.broadcast_to(np.array(color, float), (h_, w_, 3)), np.round(a * peak * 255)), up=1)}</g>'
+
+
 for i, (ox, d, a0, a1) in enumerate([(52, 11, -28, 10), (138, 14, 18, -16), (206, 9, -10, 22)]):
     k = nid("sw")
     css.append(f"@keyframes {k}{{0%,100%{{transform:rotate({a0}deg)}}50%{{transform:rotate({a1}deg)}}}}")
     body.append(f'<g style="transform-origin:{ox}px 110px;animation:{k} {d}s infinite ease-in-out">'
-                f'<polygon points="{ox - 1},110 {ox + 1},110 {ox + 12},-20 {ox - 12},-20" fill="url(#sl)"/></g>')
+                f'<g transform="translate({ox} 110) rotate(-90)">{beam(136, 1.2, 13, 520 + i, .62)}</g></g>')
+
 
 def curve(pts, n=14):
     """Curva suave (Catmull-Rom abierta) por los puntos."""
@@ -668,12 +675,12 @@ css.append("@keyframes red{0%,49%{opacity:1}50%,100%{opacity:.08}}"
            "@keyframes sb{0%,49%,60%,67%,78%,100%{opacity:0}50%,59%,68%,77%{opacity:1}}"
            "@keyframes exh{0%,12.49%{opacity:1}12.5%,100%{opacity:0}}"
            "@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(1px)}}")
-defs.append('<linearGradient id="hl" x1="0" y1="0" x2="1" y2="0">'
-            '<stop offset="0" stop-color="#e4eef2" stop-opacity=".3"/><stop offset=".45" stop-color="#e4eef2" stop-opacity=".09"/>'
-            '<stop offset="1" stop-color="#e4eef2" stop-opacity="0"/></linearGradient>')
 for gid, c, op in (("lg", "#eef4f4", .6), ("rg", "#e0333f", .5), ("bg", "#3f6fe0", .55)):
     defs.append(f'<radialGradient id="{gid}"><stop offset="0" stop-color="{c}" stop-opacity="{op}"/>'
                 f'<stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>')
+
+
+HEAD = beam(92, .5, 11, 540, .85, 1.5, (228, 238, 242))
 
 
 def flying_car(scale, ltr):
@@ -682,7 +689,7 @@ def flying_car(scale, ltr):
     a = np.asarray(car_sprite(ltr).resize((round(CAR_W * res), round(CAR_H * res)), Image.BOX), float).copy()
     on = a[..., 3] > 110; a[..., :3] = np.where(on[..., None], posterize(a[..., :3], 72, 4), 0); a[..., 3] = on * 255
     flip = "" if ltr else f' transform="translate({CAR_W * f:g} 0) scale(-1 1)"'
-    under = f'<g{flip}><g transform="scale({f:g})" shape-rendering="auto"><polygon points="86,18 86,18.8 178,38 178,12" fill="url(#hl)"/><polygon points="86,18.1 86,18.7 150,28 150,17" fill="url(#hl)"/>'
+    under = f'<g{flip}><g transform="scale({f:g})" shape-rendering="auto"><g transform="translate(86 18.4) rotate(4)">{HEAD}</g>'
     fr, x0, y0 = exhaust_frames(res)
     for i, q in enumerate(fr):
         under += f'<g opacity="{int(i == 0)}" style="animation:exh .96s {(i - 8) * .12:.2f}s infinite steps(1)"><g transform="translate({x0} {y0}) scale({1 / res:.5f})">{image(q, up=1)}</g></g>'
