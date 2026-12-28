@@ -2007,106 +2007,221 @@ band_im = Image.fromarray(near_full[GROUND * S:], "RGBA")
 TILE0 = 93 - GX - NEAR_SPEED * F0
 body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}">{tile}</g>')
 
-# Pantalla LED de Coca-Cola (como las de Times Square): contenido animado en su propia capa
-COKE_RED, WHITE_ = (230, 16, 34), (250, 250, 246)
-SCRIPT = {   # letras cursivas en píxeles (alto de mayúscula 9, minúsculas 5)
-    "C": ["..xxxx.", ".x....x", "x......", "x......", "x......", "x......", "x......", ".x....x", "..xxxx."],
-    "o": [".xxx.", "x...x", "x...x", "x...x", ".xxx."], "c": [".xxx", "x...", "x...", "x...", ".xxx"],
-    "a": [".xxx.", "x...x", "x...x", "x..xx", ".xx.x"],
-    "l": ["x.", "x.", "x.", "x.", "x.", "x.", "x.", "x.", ".x"], "-": ["xxx"],
-}
+# Pantalla LED de Coca-Cola (como las de Times Square): piezas "fotográficas" vistas a través de la trama de LEDs
+COKE_RED = (214, 14, 28)
+LPX, LSS = 3, 5                                          # LEDs por píxel lógico y supermuestreo del dibujo
 
 
-def wordmark(im, x0, base, col):
-    d_ = ImageDraw.Draw(im)
-    x = x0
-    for ch in "Coca-Cola":
-        g = SCRIPT[ch]
-        y0 = base - len(g) + 1 if ch != "-" else base - 2
-        for yy_, row in enumerate(g):
-            for xx_, b in enumerate(row):
-                if b == "x":
-                    d_.point((x + xx_, y0 + yy_), fill=col)
-        x += len(g[0]) + 1
-    d_.line([(x0 + 2, base + 2), (x - 6, base + 2)], fill=col)   # subrayado con floritura
-    d_.point((x - 5, base + 1), fill=col)
+def _pen(d, pts, k, wmin, wmax, col, ang=-1.05):
+    """Trazo caligráfico: el ancho depende de la dirección, como con una plumilla."""
+    pts = np.array(pts, float); q = [pts[0]]
+    for a_, b_ in zip(pts[:-1], pts[1:]):
+        n = max(1, int(np.hypot(*(b_ - a_)) / .35 * 1)); q += [a_ + (b_ - a_) * (i + 1) / n for i in range(n)]
+    q = np.array(q); dq = np.gradient(q, axis=0); th = np.arctan2(dq[:, 1], dq[:, 0])
+    w = wmin + (wmax - wmin) * np.abs(np.sin(th - ang)) ** 2.2
+    w = np.convolve(np.pad(w, 4, mode="edge"), np.ones(9) / 9, "valid")
+    for (x, y), r in zip(q, w / 2):
+        d.ellipse([x - r, y - r, x + r, y + r], fill=col)
 
 
-def ribbon(d_, wid, y_mid, col, amp=2.5, ph=0.0, th=2):
-    for x in range(wid):
-        y = y_mid + amp * np.sin(x / wid * 2 * np.pi * .9 + ph)
-        d_.line([(x, y - th / 2), (x, y + th / 2)], fill=col)
+def coke_wordmark(size, x0, base, xh, col, tail=True):
+    """Logotipo en cursiva spenceriana dibujado a pluma. xh: alto de la minúscula. Devuelve (capa RGBA, ancho)."""
+    lay = Image.new("RGBA", size, (0, 0, 0, 0)); d = ImageDraw.Draw(lay)
+    sl_ = .36
+    pen = {"x": 0.0}
+    T_ = lambda pts: [(x0 + (pen["x"] + x + y * sl_) * xh, base - y * xh) for x, y in pts]
+    arc = lambda cx, cy, rx, ry, a0, a1, n=40: [(cx + rx * np.cos(t), cy + ry * np.sin(t)) for t in np.radians(np.linspace(a0, a1, n))]
+    s_ = lambda pts, a_=.09, b_=.34: _pen(d, T_(pts), 1, a_ * xh, b_ * xh, col)
+
+    def cap(second):
+        s_(arc(.98, 1.02, .82, 1.06, 62, 318), .1, .46)
+        s_(_smooth_open([(1.36, 1.96), (1.62, 1.72), (1.58, 1.36), (1.34, 1.3), (1.24, 1.5), (1.36, 1.68)]), .08, .26)   # rulo del remate
+        if second:                                                   # el vuelo de la segunda C pasa por encima de "ola"
+            s_(_smooth_open([(.55, 1.9), (1.0, 2.34), (1.9, 2.4), (2.9, 2.12), (3.7, 2.02), (4.4, 2.2)]), .07, .24)
+        elif tail:                                                   # la cola de la primera pasa por debajo de "oca"
+            s_(_smooth_open([(.62, -.02), (.3, -.34), (.7, -.62), (1.6, -.5), (2.8, -.36), (4.2, -.5), (5.4, -.42), (6.3, -.12)]), .07, .3)
+        pen["x"] += 1.62
+
+    def o():
+        s_(arc(.42, .5, .35, .47, 80, 440), .1, .32); s_(_smooth_open([(.5, .96), (.66, .8), (.98, .86)]), .07, .14); pen["x"] += .98
+
+    def c():
+        s_(arc(.42, .5, .35, .47, 50, 318), .1, .32); s_([(.62, .84), (.66, .72)], .16, .22); s_(_smooth_open([(.68, .2), (.86, .34), (1.0, .6)]), .06, .12); pen["x"] += .92
+
+    def a():
+        s_(arc(.4, .48, .34, .46, 60, 420), .1, .3); s_([(.76, .96), (.74, .2)], .14, .3); s_(_smooth_open([(.74, .22), (.84, .02), (1.0, .14), (1.12, .4)]), .07, .16); pen["x"] += 1.08
+
+    def l():
+        s_(_smooth_open([(-.04, .3), (.3, .9), (.5, 1.6), (.42, 2.0), (.24, 1.86), (.18, 1.2), (.18, .3), (.28, .02), (.46, .12), (.6, .42)]), .08, .3); pen["x"] += .56
+    cap(False); o(); c(); a()
+    s_([(.02, .52), (.42, .52)], .22, .26); pen["x"] += .5
+    cap(True); o(); l(); a()
+    return lay, pen["x"] * xh
 
 
-def coke_frame(k):
-    w_, h_ = LED_U1 - LED_U0, LED_V1 - LED_V0
-    im = Image.new("RGB", (w_, h_), COKE_RED); d_ = ImageDraw.Draw(im)
-    if k == 0:                                            # marca + cinta blanca
-        wordmark(im, 2, 10, WHITE_)
-        ribbon(d_, w_, 16.5, WHITE_)
-    elif k in (1, 2):                                     # botella contorneada, burbujas y hielo
-        ribbon(d_, w_, 19, WHITE_, amp=1.5, ph=1.5)       # la cinta va detrás de la botella
-        bxc = 11                                          # centro de la botella
-        widths = [3, 3, 3, 3, 3, 4, 5, 6, 7, 7, 6, 5, 5, 5, 6, 7, 7, 7, 7, 6, 6]     # silueta contorneada, fila por fila
-        for yy_, wd in enumerate(widths):
-            x0_ = bxc - wd // 2
-            d_.line([(x0_, yy_ + 1), (x0_ + wd - 1, yy_ + 1)], fill=(64, 28, 22))
-            d_.point((x0_, yy_ + 1), fill=(150, 96, 76))                             # brillo del vidrio
-        d_.rectangle([bxc - 1, 0, bxc + 1, 1], fill=(206, 206, 210))                 # tapita
-        d_.line([(bxc + 1, 8), (bxc + 2, 10)], fill=(220, 180, 170))                 # reflejo del vidrio
-        d_.line([(bxc + 2, 15), (bxc + 2, 18)], fill=(200, 150, 140))
-        for ix, iy in [(22, 13), (28, 15), (25, 9)]:                                 # hielo
-            d_.rectangle([ix, iy, ix + 4, iy + 4], fill=(196, 228, 240))
-            d_.line([(ix, iy), (ix + 4, iy)], fill=(250, 255, 255))
-            d_.point((ix + 1, iy + 2), fill=(250, 255, 255))
-        rb = random.Random(3)
-        for _ in range(12):                                                         # burbujas que suben
-            bxx, byy = rb.randrange(18, 54), rb.randrange(0, 18)
-            d_.point((bxx, (byy - (k - 1) * 4) % 18), fill=(255, 196, 200))
-    else:                                                 # invertido: rojo sobre blanco
-        d_.rectangle([0, 0, w_, h_], fill=WHITE_)
-        wordmark(im, 2, 10, COKE_RED)
-        ribbon(d_, w_, 16.5, COKE_RED)
+def _smooth_open(pts, n=8):
+    """Catmull-Rom abierta."""
+    p = [pts[0]] + list(pts) + [pts[-1]]; out = []
+    for i in range(1, len(p) - 2):
+        a, b, c, e = (np.array(q, float) for q in p[i - 1:i + 3])
+        for t in np.linspace(0, 1, n, endpoint=False):
+            out.append(tuple(.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - e) * t ** 2 + (3 * b - a - 3 * c + e) * t ** 3)))
+    return out + [tuple(pts[-1])]
+
+
+def coke_bottle(hp):
+    """Botella de vidrio contorneada de hp píxeles de alto: refracción, estrías, etiqueta, gotas y chapita."""
+    wp = int(hp * .36); yy_, xx_ = np.mgrid[0:hp, 0:wp]
+    v = (yy_ + .5) / hp; x = (xx_ + .5 - wp / 2) / hp
+    half = np.interp(v, [0, .045, .05, .075, .08, .2, .3, .4, .47, .54, .6, .66, .74, .84, .92, .97, 1],
+                     [.047, .049, .042, .042, .038, .046, .072, .112, .135, .138, .13, .117, .126, .139, .137, .124, .112])
+    u = x / half; ins = np.abs(u) < 1
+    liquid = v > .15
+    base = np.where(liquid[..., None], np.array([44, 15, 9.]), np.array([96, 112, 98.]))
+    edge = np.clip(np.abs(u) - .55, 0, 1) / .45
+    c = base + (np.array([150, 62, 26.]) - base) * (edge ** 1.6 * .75)[..., None]                 # el borde deja pasar luz: ámbar
+    ribs = np.where((v > .2) & (v < .46) | (v > .63) & (v < .95), np.cos(np.arcsin(np.clip(u, -1, 1)) * 11), 0)
+    c = c * (1 + .3 * ribs[..., None]) + 10 * np.clip(ribs, 0, 1)[..., None]
+    spec = np.exp(-((u + .52) / .11) ** 2) * .85 + np.exp(-((u - .66) / .07) ** 2) * .4
+    spec = spec * np.clip((v - .06) * 12, 0, 1) * (.55 + .45 * np.sin(v * 9 + 1) ** 2)
+    c = c + (np.array([255, 246, 236.]) - c) * np.clip(spec, 0, .9)[..., None]
+    c = np.where((np.abs(v - .15) < .006)[..., None], np.array([190, 120, 74.]), c)                 # menisco
+    cap_ = v < .052
+    crimp = .62 + .38 * np.cos(u * 14)
+    c = np.where(cap_[..., None], np.array([204, 30, 38.]) * (crimp * np.interp(u, [-1, -.4, 1], [.9, 1.35, .5]))[..., None], c)
+    r = random.Random(12)                                                                          # gotas de condensación
+    for _ in range(64):
+        gx, gy, gr = r.uniform(-.13, .13), r.uniform(.17, .97), r.uniform(.004, .0105)
+        dd = np.hypot(x - gx, v - gy) / gr
+        m = dd < 1
+        if .5 < gy < .63:                                                                          # la etiqueta queda limpia
+            continue
+        c[m] = c[m] * .72 + np.array([255, 206, 176.]) * .2
+        c[(np.hypot(x - gx + gr * .35, v - gy + gr * .35) / gr < .45)] = (255, 250, 244)
+    im = Image.fromarray(np.dstack([np.clip(c, 0, 255), ins * 255.]).astype(np.uint8), "RGBA")
+    lab, lw_ = coke_wordmark(im.size, wp * .5 - hp * .15, int(hp * .592), hp * .0315, (246, 244, 238), tail=False)      # marca en el vidrio
+    a_ = np.asarray(lab).copy(); a_[..., 3] = (a_[..., 3] * ins).astype(np.uint8)
+    im.alpha_composite(Image.fromarray(a_, "RGBA"))
     return im
 
 
+def ice(d, x, y, s, rot, r):
+    """Cubo de hielo facetado."""
+    pts = [(x + s * np.cos(rot + i * np.pi / 3) * (1 if i % 2 else 1.1), y + s * .92 * np.sin(rot + i * np.pi / 3)) for i in range(6)]
+    tones = [(150, 178, 192), (214, 232, 238), (238, 248, 250), (182, 206, 216), (126, 152, 168), (166, 192, 204)]
+    for i in range(6):
+        d.polygon([(x, y), pts[i], pts[(i + 1) % 6]], fill=tones[i])
+    d.line(pts + pts[:1], fill=(244, 252, 255), width=max(1, int(s * .07))); d.line([pts[0], (x, y), pts[2]], fill=(250, 255, 255), width=max(1, int(s * .05))); d.line([(x, y), pts[4]], fill=(104, 130, 148), width=max(1, int(s * .05)))
+
+
+def coke_frame(k):
+    """0: marca con cinta | 1: botella en hielo y marca | 2: en negativo, marca roja sobre claro entre dos botellas."""
+    w_, h_ = (LED_U1 - LED_U0) * LPX * LSS, (LED_V1 - LED_V0) * LPX * LSS
+    yy_, xx_ = np.mgrid[0:h_, 0:w_]
+    r = random.Random(40 + k)
+    fx, fy = (.5, .42) if k != 1 else (.24, .45)
+    g = np.clip(1 - np.hypot((xx_ / w_ - fx) * 1.25, (yy_ / h_ - fy) * .95), 0, 1)[..., None]
+    if k < 2:
+        bg = np.array([104, 2, 12.]) * (1 - g) + np.array([238, 28, 38.]) * g
+    else:
+        bg = np.array([150, 160, 164.]) * (1 - g) + np.array([248, 248, 244.]) * g
+    im = Image.fromarray(np.clip(bg, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+    white = (250, 248, 242, 255)
+
+    def ribbon(y0, amp, th, ph, cols):
+        """Cinta dinámica: dos bandas que se cruzan y se afinan."""
+        lay = Image.new("RGBA", im.size, (0, 0, 0, 0)); d = ImageDraw.Draw(lay); xs = np.linspace(-10, w_ + 10, 160)
+        t = xs / w_
+        c1 = y0 + amp * np.sin(2 * np.pi * (t * .82 + ph)); e1 = th * (.25 + .75 * np.sin(np.pi * np.clip(t, 0, 1)) ** 1.2)
+        d.polygon(list(zip(xs, c1 - e1)) + list(zip(xs, c1 + e1))[::-1], fill=cols[0])
+        c2 = c1 + e1 * 1.5 + th * .25 * np.cos(2 * np.pi * t); e2 = e1 * .26
+        d.polygon(list(zip(xs, c2 - e2)) + list(zip(xs, c2 + e2))[::-1], fill=cols[1])
+        im.alpha_composite(lay)
+
+    def mark(xc, base, xh, col, shadow):
+        _, wd = coke_wordmark((4, 4), 0, 0, xh, col)
+        for off, c_ in ((xh * .09, shadow), (0, col)):
+            im.alpha_composite(coke_wordmark(im.size, xc - wd / 2 - xh * .25 + off, base + off, xh, c_)[0])
+    if k == 0:
+        ribbon(h_ * .84, h_ * .09, h_ * .075, .06, (white, (255, 190, 190, 150)))
+        mark(w_ * .5, h_ * .6, w_ * .083, white, (96, 0, 10, 170))
+    elif k == 1:
+        ribbon(h_ * .8, h_ * .1, h_ * .06, .3, ((255, 240, 236, 235), (255, 170, 170, 130)))
+        d = ImageDraw.Draw(im)
+        for _ in range(70):                                          # gas: burbujas finas alrededor de la botella
+            x, y, q = r.gauss(.22, .13) * w_, r.uniform(.03, .9) * h_, r.uniform(.004, .014) * h_
+            d.ellipse([x - q, y - q, x + q, y + q], fill=(255, 176, 168, 255)); d.ellipse([x - q * .6, y - q * .6, x, y], fill=(255, 240, 234, 255))
+        b = coke_bottle(int(h_ * 1.42)).rotate(-11, expand=True, resample=Image.BICUBIC)
+        im.alpha_composite(b, (int(w_ * .03), int(h_ * .02)))
+        d = ImageDraw.Draw(im)
+        for x, y, s_ in ((.03, 1.0, .19), (.135, 1.02, .17), (.23, .98, .2), (.33, 1.03, .17), (.41, 1.0, .13), (.085, .87, .11), (.285, .86, .1)):
+            ice(d, x * w_, y * h_, s_ * h_, r.uniform(0, 1), r)
+        mark(w_ * .665, h_ * .53, w_ * .057, white, (96, 0, 10, 170))
+    else:
+        ribbon(h_ * .86, h_ * .07, h_ * .06, .1, ((206, 16, 30, 255), (226, 120, 124, 200)))
+        b = coke_bottle(int(h_ * .97))
+        for x in (.085, .915):
+            sh_l = Image.new("RGBA", im.size, (0, 0, 0, 0)); ImageDraw.Draw(sh_l).ellipse([w_ * x - h_ * .19, h_ * .92, w_ * x + h_ * .28, h_ * 1.0], fill=(60, 30, 34, 130)); im.alpha_composite(sh_l)
+            im.alpha_composite(b, (int(w_ * x - b.width / 2), int(h_ * .015)))
+        mark(w_ * .49, h_ * .6, w_ * .066, (206, 12, 26, 255), (120, 130, 136, 150))
+    return im.convert("RGB").resize(((LED_U1 - LED_U0) * LPX, (LED_V1 - LED_V0) * LPX), Image.BOX)
+
+
 def led(img):
-    """Cada píxel como un LED: punto brillante con separación oscura (dibujado a 4x)."""
-    a = np.asarray(img, dtype=float)
-    big = np.repeat(np.repeat(a, 4, 0), 4, 1)
-    mask = np.zeros((4, 4)); mask[:3, :3] = 1; mask[0, 0] = mask[0, 2] = mask[2, 0] = mask[2, 2] = .8
-    m = np.tile(mask, (a.shape[0], a.shape[1]))[..., None]
-    out = big * (.3 + .8 * m)
-    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB")
+    """Trama de la pantalla: cada LED ocupa 2 x 2 píxeles, con la junta un poco más oscura."""
+    a = np.repeat(np.repeat(np.asarray(img, dtype=float), 2, 0), 2, 1)
+    m = np.tile(np.array([[1.06, .9], [.9, .74]]), img.size[::-1])[..., None]
+    out = Image.fromarray(np.clip(a * m, 0, 255).astype(np.uint8), "RGB").quantize(160, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
+    out.info = dict(grade="led")                         # la pantalla emite luz: no se apaga con el día nublado
+    return out
 
 
 led_b = next(b for i_, b in enumerate(blds) if i_ == 1)
 lx0, ly0 = led_b[0] + LED_U0, AVE_TOP - LED_V1
 led_w, led_h = LED_U1 - LED_U0, LED_V1 - LED_V0
-frames_led = [led(coke_frame(k)) for k in range(4)]
-uri = lambda im_: png_uri(im_)
-LCYC = 7.5
-sched = [(0, 0, 2.5), (1, 2.5, 3.75), (2, 3.75, 5.0), (3, 5.0, 7.5)]     # (cuadro, desde, hasta)
+frames_led = [led(coke_frame(k)) for k in range(3)]
+LCYC = 12.0
+LED_T = [(0, 4.2), (4.2, 8.4), (8.4, 12.0)]               # tramo de cada pieza; se funden una en la otra
 led_imgs = []
-for k, t0, t1 in sched:
+for k, (t0, t1) in enumerate(LED_T):
     kk = nid("led")
-    a0, a1 = t0 / LCYC * 100, t1 / LCYC * 100
-    css.append(f"@keyframes {kk}{{0%,{max(a0 - .01, 0):.2f}%{{opacity:{1 if k == 0 else 0}}}{a0:.2f}%{{opacity:1}}"
-               f"{a0 + 1.2:.2f}%{{opacity:.55}}{a0 + 2.4:.2f}%,{a1 - .01:.2f}%{{opacity:1}}{a1:.2f}%,100%{{opacity:0}}}}"
-               if k else f"@keyframes {kk}{{0%,{a1 - .01:.2f}%{{opacity:1}}{a1:.2f}%,100%{{opacity:0}}}}")
-    led_imgs.append(f'<image x="{lx0}" y="{ly0}" width="{led_w}" height="{led_h}" preserveAspectRatio="none" '
-                    f'href="{uri(frames_led[k])}" style="animation:{kk} {LCYC}s infinite steps(1)"/>')
+    a0, a1, fd = t0 / LCYC * 100, t1 / LCYC * 100, 4.5
+    # la que entra aparece por encima de la anterior, que se apaga recién cuando quedó tapada
+    if k == 0:
+        kf_ = f"0%,{a1 + fd:.1f}%{{opacity:1}}{a1 + fd + .01:.2f}%,{100 - .02:.2f}%{{opacity:0}}100%{{opacity:1}}"
+    elif k == 1:
+        kf_ = f"0%,{a0:.1f}%{{opacity:0}}{a0 + fd:.1f}%,{a1 + fd:.1f}%{{opacity:1}}{a1 + fd + .01:.2f}%,100%{{opacity:0}}"
+    else:
+        kf_ = f"0%,{a0:.1f}%{{opacity:0}}{a0 + fd:.1f}%,{100 - fd:.1f}%{{opacity:1}}100%{{opacity:0}}"
+    if k == 0:                                            # vuelve a prenderse debajo de la última antes del cierre
+        kf_ = kf_.replace(f"{100 - .02:.2f}%{{opacity:0}}", f"{100 - fd - .02:.2f}%{{opacity:0}}{100 - fd:.2f}%{{opacity:1}}")
+    css.append(f"@keyframes {kk}{{{kf_}}}")
+    defs.append(f'<image id="ledp{k}" x="{lx0}" y="{ly0}" width="{led_w}" height="{led_h}" preserveAspectRatio="none" href="{png_uri(frames_led[k])}"/>')
+    led_imgs.append(f'<use href="#ledp{k}" opacity="{1 if k == 0 else 0}" style="animation:{kk} {LCYC}s infinite linear"/>')
+css.append("")                                            # (mismo largo de css que antes: de él dependen los desfasajes)
 css.append("@keyframes ledscan{0%{transform:translateY(0)}100%{transform:translateY(22px)}}")
 scan = (f'<clipPath id="ledclip"><rect x="{lx0}" y="{ly0}" width="{led_w}" height="{led_h}"/></clipPath>')
 defs.append(scan)
 defs.append('<radialGradient id="ledg"><stop offset=".3" stop-color="#b8443c" stop-opacity=".3"/>'
             '<stop offset="1" stop-color="#b8443c" stop-opacity="0"/></radialGradient>')
 glow = (f'<ellipse cx="{lx0 + led_w / 2}" cy="{ly0 + led_h / 2}" rx="{led_w * .8}" ry="{led_h * 1.2}" fill="url(#ledg)"/>')
+# brillo que recorre la pieza y burbujas que suben mientras se ve la botella
+defs.append('<linearGradient id="ledsh"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".34"/>'
+            '<stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>')
+WHEEL_CSS.append("@keyframes ledshine{0%,8%{transform:translateX(-24px)}24%,100%{transform:translateX(84px)}}"
+                 f"@keyframes ledbub{{0%,{LED_T[1][0] / LCYC * 100:.1f}%{{opacity:0}}{LED_T[1][0] / LCYC * 100 + 5:.1f}%,{LED_T[1][1] / LCYC * 100:.1f}%{{opacity:1}}{LED_T[1][1] / LCYC * 100 + 4:.1f}%,100%{{opacity:0}}}}"
+                 "@keyframes ledrise{0%{transform:translateY(0)}100%{transform:translateY(-22px)}}")
+r_bu = random.Random(86); bub = ""
+for _ in range(16):
+    bx_, d_ = r_bu.uniform(1.5, 24), r_bu.uniform(1.8, 3.6)
+    bub += (f'<circle cx="{lx0 + bx_:.1f}" cy="{ly0 + led_h + 1}" r="{r_bu.uniform(.16, .42):.2f}" fill="#ffd9cf" opacity="{r_bu.uniform(.5, .9):.2f}" '
+            f'style="animation:ledrise {d_:.2f}s -{r_bu.uniform(0, d_):.2f}s infinite linear"/>')
 led_layer = (f'<g style="animation:walkvis {T}s infinite linear">{glow}{"".join(led_imgs)}'
-             f'<g clip-path="url(#ledclip)"><rect x="{lx0}" y="{ly0 - 3}" width="{led_w}" height="2" fill="#fff" opacity=".10" '
+             f'<g clip-path="url(#ledclip)"><g opacity="0" style="animation:ledbub {LCYC}s infinite linear">{bub}</g>'
+             f'<path d="M{lx0} {ly0 + led_h}l6 -{led_h}h9l-6 {led_h}z" fill="url(#ledsh)" style="animation:ledshine {LCYC / 3:.0f}s infinite ease-in-out"/>'
+             f'<rect x="{lx0}" y="{ly0 - 3}" width="{led_w}" height="2" fill="#fff" opacity=".06" '
              f'style="animation:ledscan 2.2s infinite linear"/></g></g>'
-             f'<g opacity="0" style="animation:frzvis {T}s infinite linear"><image x="{lx0}" y="{ly0}" width="{led_w}" height="{led_h}" preserveAspectRatio="none" '
-             f'href="{uri(frames_led[0])}"/></g>')
+             f'<g opacity="0" style="animation:frzvis {T}s infinite linear"><use href="#ledp0"/></g>')
 # televisores de la vidriera: el código cae y la estática parpadea
 defs.append('<clipPath id="tvclip">' + "".join(f'<rect x="{x:.2f}" y="{y:.2f}" width="{w_:.2f}" height="{h:.2f}"/>' for x, y, w_, h in tv_spots) + "</clipPath>")
 WHEEL_CSS.append("@keyframes tvfall{0%{transform:translateY(-5px)}100%{transform:translateY(6px)}}"
