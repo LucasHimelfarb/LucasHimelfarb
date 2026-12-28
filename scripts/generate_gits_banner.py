@@ -17,7 +17,7 @@ import random
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 W, H = 320, 128           # resolución "pixel art"
@@ -231,66 +231,120 @@ for i, (ox, d, a0, a1) in enumerate([(52, 11, -28, 10), (138, 14, 18, -16), (206
                 f'<polygon points="{ox - 1},110 {ox + 1},110 {ox + 12},-20 {ox - 12},-20" fill="url(#sl)"/></g>')
 
 # ============================================================ autos voladores policiales
-CAR = [
-    "..............rrbb..........",
-    "..........hhhhhhhhh.........",
-    "........hhgggggggghhh.......",
-    ".....hhhbggggggggggbbbhh....",
-    "..hhbbbbbbbbbbbbbbbbbbbbbhh.",
-    "lbbbbwwwwwwwwwwwwwwwwwbbbbbH",
-    ".bbbbbbbbbbbbbbbbbbbbbbbbbb.",
-    "...dddd..............dddd...",
-]
-CPAL = {"b": "#1a1d26", "h": "#434b5c", "w": "#7a8496", "g": "#3f8ea3", "d": "#0b0c11"}
-HW = len(CAR[0])
-css.append("@keyframes red{0%,49%{opacity:1}50%,100%{opacity:.08}}@keyframes blu{0%,49%{opacity:.08}50%,100%{opacity:1}}"
-           "@keyframes thr{0%,100%{opacity:.95}30%{opacity:.55}60%{opacity:1}80%{opacity:.7}}"
-           "@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(1.5px)}}")
+# Sprite de 88x30 px dibujado al doble de densidad que la escena (1 px = 0.5 unidades).
+CAR_W, CAR_H, CAR_PX = 88, 30, .5
+FONT = {"P": "110101110100100", "O": "111101101101111", "L": "100100100100111",
+        "I": "111010010010111", "C": "111100100100111", "E": "111100110100111"}
+
+
+def car_sprite(ltr):
+    """Patrullero aéreo blindado, de perfil. Devuelve RGBA (CAR_H, CAR_W, 4)."""
+    im = Image.new("RGBA", (CAR_W, CAR_H))
+    d = ImageDraw.Draw(im)
+    poly = lambda pts, c: d.polygon(pts, fill=c)
+    line = lambda pts, c: d.line(pts, fill=c)
+    box = lambda x0, y0, x1, y1, c: d.rectangle((x0, y0, x1, y1), fill=c)
+    # alerón de cola
+    poly([(6, 4), (11, 4), (20, 11), (9, 11)], "#151c25")
+    line([(6, 4), (11, 4), (19, 10)], "#5d6f7c")
+    # casco: mitad superior, flanco y panza en tres planos de luz
+    poly([(4, 14), (10, 11), (28, 10), (36, 5), (51, 5), (63, 11), (80, 15), (84, 18), (80, 20), (6, 20)], "#1f2933")
+    poly([(4, 15), (84, 18), (80, 21), (66, 23), (14, 23), (5, 20)], "#161e27")
+    poly([(8, 21), (79, 21), (66, 24), (14, 24)], "#131b23")
+    # luz de cielo sobre las aristas superiores
+    line([(5, 14), (10, 11), (28, 10), (36, 5), (51, 5)], "#7d909c")
+    line([(52, 6), (63, 11), (80, 15), (83, 17)], "#8fa1ab")
+    line([(12, 12), (30, 12)], "#2f3c48")
+    # cabina: vidrio oscuro, parantes y reflejos
+    poly([(38, 7), (50, 7), (59, 11), (35, 11)], "#0d171f")
+    line([(37, 8), (49, 8)], "#1d3440")
+    line([(52, 8), (58, 11)], "#4f7482")
+    line([(41, 11), (44, 7)], "#35525f")
+    line([(47, 7), (47, 11)], "#1f2933")
+    line([(34, 12), (61, 12)], "#0b1016")
+    # puerta y paneles
+    poly([(41, 13), (60, 13), (63, 19), (41, 19)], "#8d989e")
+    line([(41, 13), (60, 13)], "#b4bdc0")
+    line([(41, 19), (63, 19)], "#5f6a71")
+    line([(52, 13), (52, 19)], "#4a555d")
+    box(54, 15, 56, 15, "#39434b")
+    line([(64, 13), (66, 20)], "#0b1016")
+    line([(67, 15), (78, 17)], "#3a4854")
+    line([(68, 18), (77, 19)], "#0b1016")
+    # franja inferior y rejillas del motor
+    line([(8, 20), (78, 20)], "#4a5a66")
+    for gx in (7, 9, 11):
+        line([(gx, 14), (gx, 18)], "#070a0e")
+    # toberas orientables
+    for x0, x1 in ((10, 27), (60, 73)):
+        poly([(x0, 21), (x1, 21), (x1 - 2, 26), (x0 + 2, 26)], "#2b3843")
+        line([(x0, 21), (x1, 21)], "#566773")
+        line([(x0 + 2, 23), (x1 - 2, 23)], "#0b1016")
+        box(x0 + 3, 26, x1 - 3, 26, "#4a5b67")
+    # barra de luces apagada, antena, faros
+    box(38, 3, 48, 4, "#10161d")
+    box(39, 3, 42, 3, "#4a1c22"); box(44, 3, 47, 3, "#1c2c54")
+    line([(31, 4), (31, 8)], "#3a4854")
+    box(81, 17, 83, 18, "#e6eef0")
+    box(4, 16, 4, 18, "#a8323a")
+    if not ltr:
+        im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        d = ImageDraw.Draw(im)
+    x = 15 if ltr else CAR_W - 15 - 23                                    # rótulo, nunca espejado
+    for ch in "POLICE":
+        for i, bit in enumerate(FONT[ch]):
+            if bit == "1":
+                d.point((x + i % 3, 14 + i // 3), "#c3ccd0")
+        x += 4
+    return im
+
+
+css.append("@keyframes red{0%,49%{opacity:1}50%,100%{opacity:.08}}"
+           # destello doble por color, alternado, como una baliza real
+           "@keyframes sr{0%,9%,18%,27%{opacity:1}10%,17%,28%,100%{opacity:0}}"
+           "@keyframes sb{0%,49%,60%,67%,78%,100%{opacity:0}50%,59%,68%,77%{opacity:1}}"
+           "@keyframes thr{0%,100%{opacity:.8}30%{opacity:.6}60%{opacity:.9}80%{opacity:.7}}"
+           "@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(1px)}}")
 defs.append('<linearGradient id="hl" x1="0" y1="0" x2="1" y2="0">'
-            '<stop offset="0" stop-color="#f4f8ff" stop-opacity=".4"/>'
-            '<stop offset="1" stop-color="#f4f8ff" stop-opacity="0"/></linearGradient>'
-            '<radialGradient id="tg"><stop offset="0" stop-color="#ff9a50" stop-opacity=".8"/>'
-            '<stop offset="1" stop-color="#ff5a20" stop-opacity="0"/></radialGradient>')
+            '<stop offset="0" stop-color="#e4eef2" stop-opacity=".34"/>'
+            '<stop offset="1" stop-color="#e4eef2" stop-opacity="0"/></linearGradient>')
+for gid, c, op in (("tg", "#8fc0d4", .55), ("rg", "#e0333f", .6), ("bg", "#3f6fe0", .65)):
+    defs.append(f'<radialGradient id="{gid}"><stop offset="0" stop-color="{c}" stop-opacity="{op}"/>'
+                f'<stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>')
 
 
-def runs(px):
-    rows = {}
-    for x, y in px:
-        rows.setdefault(y, []).append(x)
-    out = []
-    for y, xs in sorted(rows.items()):
-        xs.sort(); s = p = xs[0]
-        for x in xs[1:] + [None]:
-            if x is not None and x == p + 1:
-                p = x; continue
-            out.append(f'<rect x="{s}" y="{y}" width="{p - s + 1}" height="1"/>')
-            if x is not None: s = p = x
-    return "".join(out)
-
-
-def flying_car():
-    s = '<polygon points="27,5 28,6 70,22 70,-6" fill="url(#hl)"/>'          # faros
-    for px in (3, 22):                                                    # brillo de propulsores
-        s += (f'<g style="animation:thr .35s {px / 50:.2f}s infinite">'
-              f'<ellipse cx="{px + 2}" cy="9" rx="5" ry="3" fill="url(#tg)"/>'
-              + rect(px, 8, 4, 1, "#ffd28a") + rect(px + 1, 9, 2, 1, "#ff8a3a") + "</g>")
-    s += "".join(f'<g fill="{c}">{runs({(x, y) for y, r in enumerate(CAR) for x, ch in enumerate(r) if ch == k})}</g>'
-                 for k, c in CPAL.items())
-    s += rect(27, 5, 1, 1, "#f4f8ff")                                    # faro
-    s += rect(0, 5, 1, 1, "#ff3048")                                     # luz trasera
-    s += rect(14, 0, 2, 1, "#ff3048", ' style="animation:red .4s infinite steps(1)"')
-    s += rect(16, 0, 2, 1, "#3d6bff", ' style="animation:blu .4s infinite steps(1)"')
-    return s
+def flying_car(scale, ltr):
+    """Auto en unidades de escena. El sprite se remuestrea para conservar el tamaño de píxel."""
+    f = CAR_PX * scale
+    im = car_sprite(ltr)
+    if scale != 1:
+        a = np.asarray(im.resize((round(CAR_W * scale), round(CAR_H * scale)), Image.LANCZOS)).copy()
+        a[..., 3] = np.where(a[..., 3] > 110, 255, 0)
+        im = Image.fromarray(a)
+    flip = "" if ltr else f' transform="translate({CAR_W * f:g} 0) scale(-1 1)"'
+    under = f'<g{flip}><g transform="scale({f:g})">'
+    under += '<polygon points="83,17 83,19 176,40 176,14" fill="url(#hl)"/>'
+    for cx, rx, dl in ((18.5, 11, 0), (66.5, 9, .15)):
+        under += (f'<g style="animation:thr .5s {dl}s infinite"><ellipse cx="{cx}" cy="28" rx="{rx}" ry="5" fill="url(#tg)"/>'
+                  + rect(cx - 5, 27, 10, 1, "#c4dde6") + rect(cx - 3, 28, 6, 1, "#7fa9ba") + "</g>")
+    under += "</g></g>"
+    sprite = f'<g transform="scale({CAR_PX})">{image(np.asarray(im))}</g>'
+    over = f'<g{flip}><g transform="scale({f:g})">'
+    for an, gid, x, c, hot in (("sr", "rg", 39, "#f04a52", "#ffd2d0"), ("sb", "bg", 44, "#5a86f0", "#d4e0ff")):
+        over += (f'<g style="opacity:0;animation:{an} 1.3s infinite steps(1)">'
+                 f'<ellipse cx="{x + 2}" cy="4" rx="15" ry="9" fill="url(#{gid})"/>'
+                 + rect(x, 2, 4, 2, c) + rect(x + 1, 2, 2, 1, hot) + "</g>")
+    return under + sprite + over + "</g></g>"
 
 
 def flight(y, scale, dur, delay, ltr, op):
     k = nid("fly")
-    a, b = (-HW * scale - 10, W + 10) if ltr else (W + 10, -HW * scale - 10)
-    css.append(f"@keyframes {k}{{from{{transform:translate({a}px,{y}px)}}to{{transform:translate({b}px,{y}px)}}}}")
-    flip = "" if ltr else f"translate({HW * scale} 0) scale(-1 1) "
-    return (f'<g style="transform:translate({a}px,{y}px);animation:{k} {dur}s {delay}s infinite linear">'
-            f'<g style="animation:bob 2s infinite ease-in-out"><g transform="{flip}scale({scale})" opacity="{op}">'
-            f'{flying_car()}</g></g></g>')
+    w = CAR_W * CAR_PX * scale
+    beam = 48 * scale                                                     # el haz también sale de cuadro
+    a, b = (-w - beam, W + 10) if ltr else (W + beam, -w - 10)
+    css.append(f"@keyframes {k}{{from{{transform:translate({a:g}px,{y}px)}}to{{transform:translate({b:g}px,{y}px)}}}}")
+    return (f'<g style="transform:translate({a:g}px,{y}px);animation:{k} {dur}s {delay}s infinite linear">'
+            f'<g style="animation:bob 3.5s infinite ease-in-out"><g opacity="{op}">{flying_car(scale, ltr)}</g></g></g>')
 
 
 # tráfico aéreo lejano: pares de luces cruzando en carriles
