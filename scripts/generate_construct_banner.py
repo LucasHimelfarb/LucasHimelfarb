@@ -469,7 +469,7 @@ def facade(u, v, hb, base, aw, det, bid, kind="shop", corner_edge=False, width=N
     if kind == "billboard_led":
         c = led_frame(c, u, v, det)
     elif kind.startswith("billboard"):
-        design = {"billboard_soda": 0, "billboard_lime": 1, "billboard_fashion": 2}.get(kind, hsh % 3)
+        design = {"billboard_soda": 0, "billboard_rabbit": 1, "billboard_fashion": 2}.get(kind, hsh % 3)
         c = billboard(c, u, v, det, design, width)
     elif kind == "grand":
         c = grand_entrance(c, u, v, det, base, width)
@@ -512,19 +512,8 @@ def billboard(c, u, v, det, design, width):
         g_ = np.where((can & (pu > .69) & (pu < .72))[..., None], [250, 200, 200], g_)
         g_ = np.where((can & (pv > .38) & (pv < .5))[..., None], [240, 236, 232], g_)
         g_ = np.where(((pu > .66) & (pu < .86) & (pv >= .95) & (pv < 1.05))[..., None], [196, 198, 202], g_)
-    elif design == 1:                                                # lima en rodaja (guiño a Limao)
-        g_[:] = np.stack([226 - pv * 40, 220 - pv * 10, 70 + pv * 10], -1)
-        cx, cy = .32 * (u1 - u0), .55 * 26.0
-        du, dv = (u_ - u0) - cx, (v - v0) - cy
-        r = np.hypot(du, dv)
-        ang = np.arctan2(dv, du)
-        R = 11.5
-        g_ = np.where((r < R)[..., None], [60, 140, 40], g_)
-        g_ = np.where((r < R - 1.6)[..., None], [196, 236, 110], g_)
-        g_ = np.where(((r < R - 2.6) & (np.abs(np.sin(ang * 4)) > .2))[..., None], [226, 250, 150], g_)
-        g_ = np.where((r < 1.4)[..., None], [240, 255, 210], g_)
-        stripe = (pu > .62) & (pu < .92) & (((pv * 5) % 1) < .35) & (pv > .15) & (pv < .85)
-        g_ = np.where(stripe[..., None], [60, 120, 40], g_)
+    elif design == 1:                                                # fondo del conejo blanco (ver rabbit_art)
+        g_[:] = (12, 22, 20)
     else:                                                            # moda: perfil sobre fondo oscuro
         g_[:] = (34, 34, 46)
         g_ = np.where((np.abs(pu - pv * .5 - .45) < .05)[..., None], [214, 90, 140], g_)
@@ -898,7 +887,7 @@ class SDraw:
 JOINT = max(1, S * 2 // 3)                                            # grosor de las juntas entre edificios
 x = 0
 # piedra caliza clara, como los monumentos de Washington DC
-KIND_OVERRIDE = {0: "grand", 1: "billboard_led", 5: "grand", 7: "billboard_lime"}   # índices de edificios de frente
+KIND_OVERRIDE = {0: "grand", 1: "billboard_led", 5: "grand", 7: "billboard_rabbit"}   # índices de edificios de frente
 FRONT_PAL = [(206, 204, 196), (196, 196, 190), (216, 213, 204), (188, 190, 184), (224, 221, 212), (200, 198, 188)]
 AWN = [(52, 104, 74), (128, 120, 92), (70, 80, 76), (120, 60, 56)]
 blds = []                                                             # (x, ancho, techo, color, toldo, tipo)
@@ -946,6 +935,88 @@ while x < TW:
     fi += 1
     x += bw
 random = _main_random
+def _smooth(pts, n=10):
+    """Contorno curvo (Catmull-Rom cerrado) que pasa por los puntos."""
+    p = np.array(pts, float); out = []
+    for i in range(len(p)):
+        a, b, c, e = p[i - 1], p[i], p[(i + 1) % len(p)], p[(i + 2) % len(p)]
+        for t in np.linspace(0, 1, n, endpoint=False):
+            out.append(tuple(.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - e) * t * t + (3 * b - a - 3 * c + e) * t ** 3)))
+    return out
+
+
+# ------------------------------------------------------------ tipografía de carteles (5x7)
+SIGN = {
+    "A": "01110100011000111111100011000110001", "B": "11110100011000111110100011000111110", "C": "01111100001000010000100001000001111",
+    "D": "11110100011000110001100011000111110", "E": "11111100001000011110100001000011111", "F": "11111100001000011110100001000010000",
+    "H": "10001100011000111111100011000110001", "K": "10001100101010011000101001001010001",
+    "L": "10000100001000010000100001000011111", "M": "10001110111010110101100011000110001", "N": "10001110011100110101100111001110001",
+    "O": "01110100011000110001100011000101110", "P": "11110100011000111110100001000010000", "R": "11110100011000111110101001001010001",
+    "S": "01111100001000001110000010000111110", "T": "11111001000010000100001000010000100", "U": "10001100011000110001100011000101110",
+    "V": "10001100011000110001100010101000100", "W": "10001100011000110101101011101110001", "Y": "10001100010101000100001000010000100",
+}
+
+
+def sign_px(text):
+    """Píxeles encendidos y ancho total; el espacio y el punto son angostos."""
+    px_, x = [], 0
+    for ch in text:
+        if ch == " ":
+            x += 2
+        elif ch == "I":
+            px_ += [(x + i % 3, i // 3) for i, b in enumerate("111010010010010010111") if b == "1"]; x += 4
+        elif ch == ".":
+            px_.append((x, 6)); x += 2
+        else:
+            px_ += [(x + i % 5, i // 5) for i, b in enumerate(SIGN[ch]) if b == "1"]; x += 6
+    return px_, x - 1
+
+
+def rabbit_art(w, h):
+    """Cartel del conejo blanco: silueta iluminada sobre negro verdoso, con código apenas visible."""
+    K = 4
+    im = Image.new("RGB", (w * K, h * K), (12, 22, 20)); d = ImageDraw.Draw(im); r = random.Random(12)
+    yy_, xx_ = np.mgrid[0:h * K, 0:w * K]
+    u = h * K / 26.0                                     # píxeles por unidad: la parte visible mide ~26 de alto
+    g = np.clip(1 - np.hypot((xx_ - 59 * u) / (22 * u), (yy_ - 16 * u) / (15 * u)), 0, 1)[..., None] ** 1.3
+    im = Image.fromarray((np.array([12, 24, 21]) * (1 - g) + np.array([78, 122, 98]) * g).astype(np.uint8), "RGB"); d = ImageDraw.Draw(im)
+    for x in np.arange(1, w * K / u, 1.6):
+        top = r.uniform(-8, 18); n_ = r.randint(5, 13)
+        for j in range(n_):
+            k_ = j / n_; c = (int(18 + 14 * k_), int(38 + 46 * k_), int(30 + 26 * k_))
+            y = top + j * 1.25
+            d.rectangle([x * u, y * u, (x + .7) * u, (y + .28) * u], fill=c); d.rectangle([(x + r.choice([0, .45])) * u, y * u, (x + .7) * u * 1.0, (y + .85) * u], fill=c) if r.random() < .5 else None
+    # la composición va a la derecha y hacia abajo: es lo que dejan ver el encuadre y el árbol de la vereda
+    ox, oy, u = 51 * u, 24.4 * u * (1 - .72), u * .72
+    P = lambda pts: [(ox + x * u, oy + y * u) for x, y in pts]
+    E = lambda x, y, a, b, c: d.ellipse([ox + (x - a) * u, oy + (y - b) * u, ox + (x + a) * u, oy + (y + b) * u], fill=c)
+    W1, W2, W3 = (236, 240, 230), (196, 208, 196), (140, 160, 148)
+    # conejo sentado, de perfil a la derecha
+    E(5.6, 20.6, 1.9, 1.8, W1); E(10.2, 18.6, 5.6, 5.6, W2); E(9.8, 18.0, 5.2, 5.1, W1); E(15, 17.2, 3.6, 5.2, W1)
+    E(9.2, 20.8, 4.2, 3.2, W2); E(9.0, 20.3, 3.9, 2.9, W1); d.arc([ox + 5.2 * u, oy + 16.6 * u, ox + 13.4 * u, oy + 24.4 * u], 200, 330, fill=W3, width=int(.3 * u))
+    E(11.6, 23.6, 3.4, .95, W1); E(17.2, 23.6, 2.3, .85, W1); d.polygon(P([(15, 18), (18, 18), (17.8, 23.6), (15.6, 23.6)]), fill=W1); d.line(P([(15.4, 18.6), (15.8, 23.2)]), fill=W3, width=int(.28 * u))
+    d.polygon(_smooth(P([(15.4, 9.6), (11.6, 5.2), (10.4, 1.4), (12.6, 1.6), (15.6, 5), (17.2, 8.8)])), fill=W2)
+    d.polygon(_smooth(P([(16.6, 9), (14.8, 4.4), (15.0, .8), (17.0, 1.6), (18.6, 5.4), (18.8, 9)])), fill=W1)
+    d.polygon(_smooth(P([(17.2, 8), (15.9, 4.6), (16, 2.4), (17.1, 3.6), (17.9, 6), (18, 8)])), fill=(196, 150, 146))
+    E(18.2, 11.4, 3.5, 3.1, W1); E(20.8, 12.4, 1.7, 1.6, W1); E(17.4, 13.4, 2.6, 1.8, W2); E(18, 12.6, 2.8, 2, W1)
+    E(19, 10.7, .55, .62, (150, 34, 40)); E(18.85, 10.5, .17, .17, (255, 240, 236)); E(22.2, 11.9, .4, .32, (196, 120, 118))
+    for q in (-.5, .1, .7):
+        d.line(P([(21.4, 12.9 + q * .3), (24.6, 12.7 + q * 1.5)]), fill=W2, width=max(1, int(.12 * u)))
+    out = im.resize((w, h), Image.BOX); d = ImageDraw.Draw(out)
+    uf = h / 26.0
+    def tx(s_, x, y, k, c):
+        for px_, py_ in sign_px(s_)[0]:
+            for o_, cc in ((1, (6, 14, 12)), (0, c)):
+                d.rectangle([x + px_ * k + o_, y + py_ * k + o_, x + px_ * k + k - 1 + o_, y + py_ * k + k - 1 + o_], fill=cc)
+    X = int(26 * uf)
+    tx("FOLLOW", X, int(6 * uf), 2, (150, 196, 164)); tx("THE WHITE", X, int(12 * uf), 2, (240, 244, 234)); tx("RABBIT", X, int(18 * uf), 2, (240, 244, 234))
+    return np.asarray(out, float)
+
+
+_rb = blds[7]                                            # el cartel del conejo, dentro del marco de billboard()
+_ra = rabbit_art(int(round((_rb[1] - 9) * S)), 26 * S)
+near[sl(AVE_TOP - G_FLOOR - 4.6 - 26, AVE_TOP - G_FLOOR - 4.6), int(round((_rb[0] + 4.5) * S)):int(round((_rb[0] + 4.5) * S)) + _ra.shape[1], :3] = _ra
+
 # avenida entre la vereda de enfrente y la nuestra, con bocacalle en la esquina
 GX, GW, VY = 168, 92, 60                                              # hueco de la bocacalle
 GC = GX + GW / 2
@@ -1487,7 +1558,7 @@ for cx_c, cy_c, cc in CANS:                                             # lata a
     lid = (cyy < cy_c + 2) & (cxx >= cx_c + 4) & (cxx < cx_c + 4.8)
     reg_[lid] = (210, 212, 216)
     reg_[lid & (cyy > cy_c + 1.1)] = (150, 152, 156)
-near_rgb = posterize(np.clip(near[..., :3], 0, 255), 128, 5)
+near_rgb = posterize(np.clip(near[..., :3], 0, 255), 236, 4)
 near_full = np.dstack([near_rgb, near[..., 3]]).astype(np.uint8)
 near_im = Image.fromarray(near_full, "RGBA")           # (completo, para inspección)
 top_arr = near_full.copy(); top_arr[GROUND * S:, :, 3] = 0
@@ -3079,16 +3150,6 @@ WARDROBE = {
                      lining=[(34, 8, 14), (62, 14, 24), (94, 24, 36), (130, 40, 52), (172, 74, 80)], metal=(206, 172, 96),
                      trail=.15, flare=.075, waist=.08, croc=True),
 }
-
-
-def _smooth(pts, n=10):
-    """Contorno curvo (Catmull-Rom cerrado) que pasa por los puntos."""
-    p = np.array(pts, float); out = []
-    for i in range(len(p)):
-        a, b, c, e = p[i - 1], p[i], p[(i + 1) % len(p)], p[(i + 2) % len(p)]
-        for t in np.linspace(0, 1, n, endpoint=False):
-            out.append(tuple(.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - e) * t * t + (3 * b - a - 3 * c + e) * t ** 3)))
-    return out
 
 
 def _cloth(d, point, shade, ramp, ns=54, nv=30):
