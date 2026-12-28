@@ -1258,17 +1258,8 @@ def shop_exit(w):
         s.line([(x, v), (x, v - L_)], (120, 190, 142), .22)                         # chorreados
     s.box(x0 - 1.4, 24, x1 + 1.4, 31, (62, 62, 58)); s.grad(x0 - 1.4, 24, x1 + 1.4, 31, (255, 255, 255, 20), (0, 0, 0, 70))
     s.text("FOR LEASE", (x0 + x1) / 2, 25.2, (150, 146, 132), 2)
-    # cabina telefónica
+    # resplandor de la cabina telefónica (que va en su propia capa)
     s.glow(8.4, 12, 13, (120, 230, 160), 120)
-    s.poly([(2.6, 0), (15.6, 0), (15.6, .7), (2.6, .7)], (30, 34, 34))
-    s.box(3, .5, 14, 22.4, (32, 40, 40)); s.grad(4, 1.4, 13, 19, (196, 240, 204), (74, 124, 98))
-    s.box(3, 19, 14, 22.4, (28, 52, 46)); s.box(3, 22, 14, 22.6, (130, 156, 144)); s.text("PHONE", 8.6, 19.9, (214, 246, 222), 1)
-    s.box(7.4, 7.4, 11.6, 14.6, (26, 30, 32)); s.box(7.4, 7.4, 7.8, 14.6, (90, 100, 100)); s.box(9.6, 11.6, 11.1, 13.8, (150, 160, 156)); s.box(9.6, 8.2, 11.1, 9.2, (90, 96, 96))
-    s.box(8, 8.8, 8.8, 13.9, (10, 12, 14)); s.oval(8.4, 13.8, .7, .5, (10, 12, 14)); s.oval(8.4, 9, .7, .5, (10, 12, 14))
-    s.line([(8.4, 8.6), (7.6, 6.2), (9.4, 5.4), (10.4, 7.4)], (120, 128, 126), .26)
-    for x in (3, 13.4):
-        s.box(x, .5, x + .6, 19, (40, 50, 50)); s.box(x, .5, x + .2, 19, (150, 172, 162))
-    s.box(3, 6, 14, 6.4, (46, 58, 56)); s.poly([(4.2, 1.6), (6, 1.6), (9.6, 18.8), (7.8, 18.8)], (236, 252, 242, 50))
     return s, (130, 230, 160)
 
 
@@ -2843,9 +2834,61 @@ def traffic_signal():
 im_, c_ = traffic_signal(); far_props.append((im_, GX + GW + 3 - c_, FAR_BASE - lh(im_)))
 
 
+def phone_booth():
+    """Cabina neoyorquina de aluminio y vidrio, con la puerta plegadiza entornada. Devuelve (cabina, tubo)."""
+    W_, H_ = 14, 27.4; p = Prop(W_, H_, 8); al, hi, dk = (92, 104, 100), (190, 202, 192), (34, 42, 41)
+    p.box(.3, 1, W_ - .3, H_ - .1, dk)
+    yy_ = np.interp(p.y, [5, 8, 15, 25], [1.0, .74, .5, .34])[..., None]                                              # interior iluminado desde el techo
+    p.paint([(1, 5), (W_ - 1, 5), (W_ - 1, 25.6), (1, 25.6)], np.array([196, 236, 206.]) * yy_)
+    p.paint([(1, 5), (3.6, 6.2), (3.6, 23.6), (1, 25.6)], np.array([168, 210, 184.]) * yy_ * .82); p.paint([(W_ - 1, 5), (W_ - 3.4, 6.2), (W_ - 3.4, 23.6), (W_ - 1, 25.6)], np.array([150, 192, 170.]) * yy_ * .7)
+    p.poly([(1, 25.6), (3.6, 23.6), (W_ - 3.4, 23.6), (W_ - 1, 25.6)], (40, 50, 46)); p.box(3.8, 5.2, W_ - 3.6, 5.8, (246, 255, 240))
+    # teléfono público: caja negra, frente cromado, teclado, ranura y visor
+    p.box(5.2, 9, 10.3, 18, (54, 74, 64), .2); p.box(5.5, 9.3, 10.1, 17.6, (18, 21, 22), .4); p.box(5.7, 9.5, 9.9, 10.9, (44, 62, 92)); p.ln([(6, 10.2), (9.4, 10.2)], (196, 206, 204), .3)
+    p.paint([(5.7, 11.2), (9.9, 11.2), (9.9, 17.3), (5.7, 17.3)], np.array([158, 166, 162.]) * np.interp(p.x + p.y * .2, [7.9, 9.5, 10.6, 11.6, 13], [1.1, 1.3, .95, 1.2, .7])[..., None])
+    for i in range(12):
+        x, y = 7.7 + i % 3 * .62, 12.6 + i // 3 * .62; p.box(x, y, x + .4, y + .4, (30, 34, 35))
+    p.box(7.6, 11.6, 8.5, 12, (120, 214, 150)); p.box(9, 11.6, 9.5, 12, (24, 28, 28)); p.box(7.8, 15.9, 9.3, 16.8, (40, 45, 45))
+    p.box(5.9, 11.5, 6.9, 11.9, (110, 118, 116)); p.box(5.9, 15.6, 6.9, 16, (110, 118, 116))                             # horquilla
+    p.ln(_smooth_open([(6.4, 16.1), (6, 18.6), (7, 20.2), (8.4, 19.4), (8.8, 17.4)], 8), (142, 150, 146), .28)          # cable blindado
+    p.box(4.6, 18.2, 10.8, 18.8, (74, 86, 82)); p.box(4.9, 18.8, 9.4, 20, (150, 138, 84)); p.box(4.9, 19.7, 9.4, 20, (92, 84, 54)); p.ln([(4.6, 18.25), (10.8, 18.25)], hi, .16)   # estante y guía
+    # estructura: columnas, travesaños, puerta en acordeón
+    for x0, x1 in ((.3, 1.3), (W_ - 1.3, W_ - .3)):
+        p.cyl(x0, 4.6, x1, H_ - .6, al)
+    for x in (4.9, 10.35):
+        p.box(x, 5, x + .42, 25.6, (60, 70, 68)); p.ln([(x + .06, 5), (x + .06, 25.6)], hi, .14)
+    for y, h in ((14.6, .55), (20.9, .6)):
+        p.box(1.2, y, 5, y + h, al); p.ln([(1.2, y + .08), (5, y + .08)], hi, .16); p.box(10.55, y, W_ - 1.2, y + h, al); p.ln([(10.55, y + .08), (W_ - 1.2, y + .08)], hi, .16)
+    for x0, x1 in ((1.25, 4.9), (10.77, W_ - 1.25)):                                                                    # paneles bajos de chapa
+        p.paint([(x0, 21.5), (x1, 21.5), (x1, 25.6), (x0, 25.6)], np.array([82, 94, 90.]) * np.interp(p.y, [21.5, 22, 25.6], [1.3, 1, .6])[..., None])
+        p.ln([(x0 + .4, 22.2), (x1 - .4, 22.2), (x1 - .4, 25), (x0 + .4, 25), (x0 + .4, 22.2)], (48, 57, 55), .14)
+    for pts in ([(1.4, 13.6), (4.6, 6.4), (4.6, 8.6), (1.4, 14.5)], [(10.9, 12), (12.6, 8), (12.6, 8.9), (10.9, 12.9)], [(10.9, 19.6), (12.6, 15.8), (12.6, 17), (10.9, 20.6)]):
+        p.poly(pts, (216, 240, 224))                                                                                  # reflejos en los vidrios
+    # cartel y techo
+    p.box(0, .9, W_, 5.1, (28, 36, 35), .3); p.paint([(.4, 1.4), (W_ - .4, 1.4), (W_ - .4, 4.6), (.4, 4.6)], np.array([42, 92, 74.]) * np.interp(p.y, [1.4, 3, 4.6], [1.25, 1.0, .7])[..., None])
+    p.text("PHONE", W_ / 2, 1.85, (226, 250, 230), 2, small=False)
+    p.cyl(-.0, .1, W_, 1.0, al); p.ln([(.2, .16), (W_ - .3, .16)], hi, .2); p.box(0, H_ - .8, W_, H_, (50, 56, 54)); p.ln([(0, H_ - .75), (W_, H_ - .75)], (120, 128, 122), .16)
+    p.box(11, 16.4, 12.4, 18.4, (184, 170, 118)); p.ln([(11.2, 17), (12.1, 17)], (110, 50, 44), .2); p.ln([(2, 23.8), (2.6, 22.9), (3, 24.2), (3.7, 22.8)], (156, 188, 168), .2)   # sticker y firma
+    p.wear(.14, (50, 46, 36), .3)
+    h = Prop(3, 8, 9)                                                                                                 # el tubo, aparte: vibra cuando suena
+    h.poly(_smooth([(.7, .5), (2.1, .5), (2.2, 1.7), (1.75, 2.1), (1.75, 5.2), (2.2, 5.6), (2.1, 6.8), (.7, 6.8), (.75, 4), (.9, 3.4)], 5), (12, 14, 15)); h.ln([(1.0, .9), (1.0, 6.2)], (122, 134, 130), .24)
+    return p.done(128), h.done(12)
+
+
+booth, handset = phone_booth()
+BX, BY = 535.4, FAR_BASE - lh(booth)
+far_props.append((booth, BX, BY))
+# ring: dos timbrazos cortos y silencio; el tubo tiembla y la luz de adentro sube
+WHEEL_CSS.append("@keyframes ring{0%,22%,30%,52%,100%{transform:translate(0,0)}2%,6%,10%,14%,18%,32%,36%,40%,44%,48%{transform:translate(-.4px,-.35px) rotate(-6deg)}"
+                 "4%,8%,12%,16%,20%,34%,38%,42%,46%,50%{transform:translate(.4px,-.5px) rotate(6deg)}}"
+                 "@keyframes ringlit{0%,24%,30%,54%,100%{opacity:.25}4%,18%,34%,48%{opacity:1}}")
+defs.append('<radialGradient id="boothG"><stop offset="0" stop-color="#a8f0c0" stop-opacity=".5"/><stop offset="1" stop-color="#a8f0c0" stop-opacity="0"/></radialGradient>')
+RING = (f'<g transform="translate({BX + 4.95:.2f} {BY + 10.3:.2f})"><g style="transform-origin:1.4px 3.6px;animation:ring 3.6s infinite linear">{image(handset, 0, 0)}</g></g>'
+        f'<ellipse cx="{BX + 7:.1f}" cy="{BY + 13:.1f}" rx="13" ry="15" fill="url(#boothG)" style="animation:ringlit 3.6s infinite linear"/>')
+
+
 # (misma animación que la capa de los carteles: van pegadas a la vereda de enfrente)
 far_svg = "".join(f'<ellipse cx="{x + lw(im) / 2:.1f}" cy="{FAR_BASE - .1:.1f}" rx="{min(8, lw(im) * .42):.1f}" ry=".8" fill="#05080a" opacity=".35"/>' if lw(im) < 15 else "" for im, x, y in far_props)
-far_svg += "".join(image(im, x, y) for im, x, y in far_props) + f'<ellipse cx="{GX + GW + 3}" cy="{FAR_BASE - 40.4:.1f}" rx="7" ry="6" fill="url(#sirR)" opacity=".5"/>'
+far_svg += "".join(image(im, x, y) for im, x, y in far_props) + RING + f'<ellipse cx="{GX + GW + 3}" cy="{FAR_BASE - 40.4:.1f}" rx="7" ry="6" fill="url(#sirR)" opacity=".5"/>'
 body.append(f'<g style="{tile_track}"><g style="{WALK_VIS}">{both_tiles(far_svg)}</g></g>')
 
 # ------------------------------------------------ un auto dobla en la esquina y se pierde por la calle
@@ -3731,7 +3774,7 @@ def dumpster(length):
 
 
 dump = dumpster(38)
-DX = 502                                                 # en la cuadra larga, contra el cordón
+DX = 472                                                 # en la cuadra larga, contra el cordón
 DY = GROUND + .6 - 15.5 - 19                             # las ruedas apoyan junto al cordón
 dump_svg = (f'<g style="{WALK_VIS}"><ellipse cx="{DX + 31}" cy="{GROUND + .7}" rx="29" ry="1.7" fill="#05080a" opacity=".5"/>{image(dump, DX, DY)}</g>'
             f'<g opacity="0" style="{FRZ_VIS}">{image(frozen(dump), DX, DY)}</g>')
