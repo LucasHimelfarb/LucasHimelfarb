@@ -1807,7 +1807,7 @@ near_rgb = posterize(np.clip(near[..., :3], 0, 255), 236, 4)
 near_full = np.dstack([near_rgb, near[..., 3]]).astype(np.uint8)
 near_im = Image.fromarray(near_full, "RGBA")           # (completo, para inspección)
 top_arr = near_full.copy(); top_arr[GROUND * S:, :, 3] = 0
-tile = image(Image.fromarray(top_arr, "RGBA")) + image(Image.fromarray(top_arr, "RGBA"), x=-TW)
+tile = image(Image.fromarray(top_arr, "RGBA")).replace("<image ", '<image id="tileA" ', 1) + f'<use href="#tileA" x="-{TW}"/>'      # (embebido una sola vez)
 # franja de nuestra vereda (en coordenadas de suelo), que se dibuja aparte con perspectiva
 band_im = Image.fromarray(near_full[GROUND * S:], "RGBA")
 # fase del tile: al congelar, la senda queda justo debajo de Claude y Lucas (x ≈ 93..185)
@@ -2051,7 +2051,7 @@ body.append(f'<g style="{tile_track}">{led_layer}</g>')
 # la senda fugan hacia el centro y se abren hacia abajo, como si la vereda siguiera bajo el cuadro.
 # El ciclo cierra igual: en cada fila el desplazamiento por vuelta es exactamente un tile escalado.
 band_id = nid("band")
-defs.append(f'<g id="{band_id}">{image(band_im, 0, 0)}{image(band_im, -TW, 0)}</g>')
+defs.append(f'<g id="{band_id}">{image(band_im, 0, 0).replace("<image ", "<image id=" + chr(34) + "bandA" + chr(34) + " ", 1)}<use href="#bandA" x="-{TW}"/></g>')
 band_rows = []
 for r_ in range(H - GROUND):
     y_r = GROUND + r_
