@@ -3866,9 +3866,88 @@ for i_, tx_ in enumerate(OUR_TREES):
 trees_svg = "".join(f'<g transform="translate({off} 0)">{trees_svg}</g>' for off in (0, -TW, TW))
 body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}">{trees_svg}</g>')
 
-# ============================================================ hidrante (capa propia)
+def mailbox():
+    """Buzón de correo: chapa azul gastada, lomo curvo, boca con tirador, patas."""
+    p = Prop(14, 27, 31); b = (38, 58, 96)
+    for x in (.9, 11.6):
+        p.cyl(x, 22, x + 1.5, 26.9, (30, 40, 60)); p.box(x - .3, 26.4, x + 1.8, 27, (34, 38, 46))
+    p.box(3, 23, 11, 24, (12, 14, 18))
+    out = [(.4, 23.4), (.4, 6.4)] + [(7 - 6.6 * np.cos(a), 6.4 - 6 * np.sin(a)) for a in np.linspace(0, np.pi, 40)] + [(13.6, 23.4)]
+    g = np.interp(p.y, [.4, 1.2, 3, 7, 14, 23.4], [2.1, 1.7, 1.2, 1.0, .9, .6]) * np.interp(p.x, [.4, 1, 2, 11, 13, 13.6], [.9, 1.45, 1.05, .92, .66, .8])
+    p.paint(out, np.array(b, float) * g[..., None] + np.interp(p.y, [.4, 2, 4], [46, 14, 0])[..., None])
+    p.ln([(x * .93 + .49, y + .55) for x, y in out[1:-1]], (22, 34, 58), .2)
+    p.box(2, 6.2, 12, 10.6, (24, 37, 64), .4); p.paint([(2.3, 6.5), (11.7, 6.5), (11.7, 10.2), (2.3, 10.2)], np.array(b, float) * np.interp(p.y, [6.5, 7, 10.2], [1.7, 1.2, .8])[..., None])
+    p.box(4.4, 8.6, 9.6, 9.4, (14, 18, 26), .3); p.ln([(4.6, 8.6), (9.4, 8.6)], (178, 186, 190), .3)
+    p.text("US MAIL", 7, 12, (214, 218, 210), 2); p.ln([(2, 14.6), (12, 14.6)], (150, 46, 48), .4)
+    p.box(4.2, 15.8, 9.8, 19.6, (200, 198, 184)); p.box(4.5, 16.1, 9.5, 16.8, (52, 70, 108))                    # horarios de retiro
+    for y in (17.3, 18, 18.7):
+        p.ln([(4.8, y), (9.1, y)], (116, 114, 106), .18)
+    p.ell(11.3, 17.4, .5, (22, 28, 40)); p.ell(11.2, 17.3, .24, (150, 156, 156))
+    p.ln(_smooth_open([(1.6, 21.6), (2.5, 20.2), (3, 21.8), (3.9, 20.4), (4.8, 21.7), (6.6, 20.6)], 5), (186, 192, 190), .26)      # firma
+    for x in (1.2, 12.6):
+        for y in (8, 14, 20.6):
+            p.ell(x, y, .24, (92, 112, 146))
+    p.wear(.35, (74, 60, 48), .35)
+    return p.done(80)
+
+
+def news_box(col, name, seed):
+    """Expendedor de diarios: vidriera con la tapa del día, monedero y pie."""
+    p = Prop(11, 24, seed); lo = tuple(int(v * .5) for v in col); hi = tuple(min(255, int(v * 1.7 + 24)) for v in col)
+    p.cyl(4, 16.6, 7, 22.6, (52, 56, 56)); p.box(1.4, 22.4, 9.6, 24, (40, 44, 44), .3); p.ln([(1.6, 22.5), (9.2, 22.5)], (128, 134, 130), .2)
+    g = np.interp(p.x, [.4, 1, 2, 9, 10.6], [.9, 1.5, 1.05, .9, .6]) * np.interp(p.y, [.3, 1.2, 5, 17], [1.5, 1.1, 1, .7])
+    p.paint([(.4, 1.4), (1.2, .4), (9.8, .4), (10.6, 1.4), (10.6, 17), (.4, 17)], np.array(col, float) * g[..., None]); p.ln([(1.2, .5), (9.7, .5)], hi, .22)
+    p.box(1, 1.3, 10, 4.1, lo); p.text(name, 5.5, 1.95, (226, 222, 204), 2)
+    p.box(1.2, 4.9, 9.8, 12.6, (18, 20, 21), .3); p.box(1.7, 5.4, 9.3, 12.2, (204, 200, 184))                      # la tapa del diario
+    p.box(2, 5.8, 9, 6.5, (40, 40, 40)); p.box(2, 7.1, 5.6, 10, (96, 98, 94)); p.poly([(2.6, 10), (3.4, 8.2), (4.2, 8.2), (5, 10)], (44, 46, 46)); p.ell(3.8, 7.9, .5, (52, 52, 50))
+    for y in (7.3, 8, 8.7, 9.4):
+        p.ln([(6.1, y), (8.9, y)], (120, 118, 110), .2)
+    for y in (10.6, 11.3):
+        p.ln([(2, y), (8.8, y)], (128, 126, 116), .2)
+    p.poly([(2, 12.2), (5.6, 5.4), (6.9, 5.4), (3.3, 12.2)], (222, 226, 214)); p.poly([(2.5, 12.2), (6.1, 5.4), (6.4, 5.4), (2.8, 12.2)], (190, 194, 184))      # reflejo
+    p.box(2.4, 13.2, 8.6, 14, (150, 156, 152), .2); p.ln([(2.5, 13.25), (8.4, 13.25)], (222, 226, 218), .18)                        # manija
+    p.box(7, 14.6, 9.4, 16.6, (118, 124, 122), .2); p.box(7.9, 15, 8.2, 15.9, (20, 22, 22)); p.box(1.6, 14.8, 4.6, 16.4, (178, 172, 146)); p.ln([(2, 15.5), (4.2, 15.5)], (124, 50, 46), .24)
+    p.wear(.4, (70, 60, 48), .3)
+    return p.done(80)
+
+
+def litter_basket():
+    """Canasto de alambre de la ciudad: malla que deja ver la bolsa, con basura asomando."""
+    p = Prop(13, 20, 41); w = (62, 76, 68); X = lambda u, y: 6.5 + u * (6.1 - 1.3 * (y - 3) / 16.4)
+    p.poly([(1.6, 4), (3, 1.9), (4.8, 2.6), (6, 1.2), (7.8, 2.2), (9.4, 1.6), (11.4, 4), (10.4, 5), (2.4, 5)], (150, 146, 130))
+    p.poly([(3.2, 4.4), (4, 1.2), (5.8, 1.6), (5.4, 4.4)], (196, 190, 172)); p.box(3.9, 2.3, 5.6, 3, (140, 50, 46)); p.poly([(7.4, 4.6), (8.6, .6), (10, 1.1), (9.2, 4.6)], (112, 92, 66)); p.ln([(6, 4), (6.8, .5)], (206, 204, 190), .4)
+    p.paint([(X(-.9, 4), 4), (X(.9, 4), 4), (X(.88, 19), 19), (X(-.88, 19), 19)], np.array([30, 34, 35.]) * np.interp(p.x + .5 * np.sin(p.y * 1.3), [2, 4, 5, 7, 8, 11], [1.3, 1.9, 1.1, 1.5, 1.0, .6])[..., None])
+    for u in np.linspace(-1, 1, 13):                                                    # varillas y malla
+        a = np.sin(u * np.pi / 2); p.ln([(X(a, 3), 3), (X(a, 19.4), 19.4)], tuple(int(v * (1.7 - .55 * (u + 1))) for v in w), .26)
+    for y in np.arange(5, 19, 1.9):
+        p.ln([(X(-1, y), y), (X(-.4, y), y + .28), (X(.4, y), y + .28), (X(1, y), y)], w, .2)
+    for y, h in ((2.9, .95), (10.4, .6), (18.7, 1.1)):
+        q = np.array([88, 104, 94.]) * np.interp(p.x, [.4, 2, 3.4, 8, 12.6], [.9, 1.9, 1.3, .9, .5])[..., None]
+        p.paint([(X(-1.03, y), y), (X(1.03, y), y), (X(1.03, y + h), y + h), (X(-1.03, y + h), y + h)], q)
+    p.box(4, 11.6, 9, 14.8, (190, 192, 178)); p.text("KEEP", 6.5, 11.9, (40, 70, 56)); p.text("CLEAN", 6.5, 13.3, (40, 70, 56))
+    p.wear(.25, (84, 62, 44), .3)
+    return p.done(72)
+
+
+def parking_meter():
+    """Parquímetro de monedas: caño galvanizado, cabezal gris con visor y ranura."""
+    p = Prop(6, 31, 51); c = 3
+    p.cyl(c - .6, 9, c + .6, 30.6, (104, 110, 106)); p.cyl(c - 1.3, 29.8, c + 1.3, 31, (70, 74, 70)); p.cyl(c - .95, 9.2, c + .95, 10.8, (66, 72, 70))
+    out = _smooth([(.7, 9.4), (.5, 5), (.8, 2.2), (3, .4), (5.2, 2.2), (5.5, 5), (5.3, 9.4)], 7)
+    g = np.interp(p.x, [.5, 1.2, 1.9, 3.6, 5.4], [.9, 1.6, 1.15, .9, .5])[..., None]; p.paint(out, np.array([92, 102, 104.]) * g)
+    p.poly([(1.2, 4.6), (1.4, 2.6), (3, 1.4), (4.6, 2.6), (4.8, 4.6)], (18, 22, 22)); p.poly([(1.6, 4.3), (1.8, 2.8), (3, 1.9), (4.2, 2.8), (4.4, 4.3)], (184, 190, 170)); p.poly([(2.6, 4.3), (3.4, 4.3), (3.4, 2.7), (2.6, 2.7)], (176, 44, 40)); p.ln([(1.9, 4), (2.9, 2.1)], (240, 244, 230), .24)
+    p.box(1.4, 5.3, 4.6, 7.8, (58, 65, 66), .25); p.box(2.7, 5.6, 3, 6.7, (10, 12, 12)); p.ell(3.7, 6.7, .55, (168, 174, 168)); p.ln([(3.5, 6.4), (3.9, 7)], (60, 64, 62), .16)
+    p.box(c - .55, 15, c + .55, 17.4, (186, 176, 150)); p.ln([(c - .3, 15.8), (c + .3, 15.8)], (62, 80, 72), .2)
+    p.wear(.25, (86, 72, 54), .2)
+    return p.done(56)
+
+
+# ============================================================ hidrante y mobiliario de nuestra vereda (capa propia)
 # Por delante de los autos y sus sombras, por detrás de la gente de la vereda (pies más abajo).
-hyd_svg = (f'<g style="{WALK_VIS}">{image(hyd, HX, HB - lh(hyd))}</g>'
+meter = parking_meter()
+curb_props = [(mailbox(), 74), (news_box((104, 40, 40), "METRO", 33), 91), (news_box((58, 78, 70), "POST", 35), 102.5), (litter_basket(), 117), (meter, 50), (meter, 554), (meter, 586)]
+curb_svg = "".join(f'<ellipse cx="{x + lw(im) / 2 + 1:.1f}" cy="{HB - .3}" rx="{lw(im) * .55:.1f}" ry="1" fill="#05080a" opacity=".4"/>{image(im, x, HB - lh(im))}' for im, x in curb_props)
+hyd_svg = (f'<g style="{WALK_VIS}">{curb_svg}{image(hyd, HX, HB - lh(hyd))}</g>'
            f'<g opacity="0" style="{FRZ_VIS}">{image(frozen(hyd), HX, HB - lh(hyd))}</g>')
 hyd_svg = "".join(f'<g transform="translate({off} 0)">{hyd_svg}</g>' for off in (0, -TW))
 body.append(f'<g style="{track(TILE0, NEAR_SPEED, TW, 0, 0)}">{hyd_svg}</g>')
