@@ -1775,24 +1775,33 @@ def street_tree(height, seed, parts=False, y_min=0.0):
     return im
 
 
-def planter(width, seed, res=S):
-    """Macetón de piedra con un arbusto (para las entradas monumentales)."""
-    S4 = 4 * res
-    im = Image.new("RGBA", (width * S4, int(width * 1.3) * S4), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    W4, H4 = width * S4, im.height
-    d.rectangle([W4 * .1, H4 * .55, W4 * .9, H4 - 1], fill=(196, 192, 182))
-    d.rectangle([W4 * .05, H4 * .52, W4 * .95, H4 * .6], fill=(214, 210, 200))
-    rp = random.Random(seed)
-    for _ in range(18):
-        x_, y_ = rp.uniform(.15, .85) * W4, rp.uniform(.12, .5) * H4
-        r_ = rp.uniform(.12, .2) * W4
-        d.ellipse([x_ - r_, y_ - r_, x_ + r_, y_ + r_], fill=rp.choice([(52, 96, 52), (70, 116, 60), (90, 136, 70)]))
-    return _finish(im, width * res, int(H4 / 4))
+def planter(width, seed):
+    """Copón de piedra con un boj recortado, a los lados de las entradas monumentales. Dibujado a BS x."""
+    K = 3; k = BS * K; h = width * 1.45; im = Image.new("RGBA", (int(width * k), int(h * k)), (0, 0, 0, 0)); d = ImageDraw.Draw(im); r = random.Random(seed)
+    P = lambda pts: [(x * width * k, y * h * k) for x, y in pts]
+    for _ in range(420):                                 # de la sombra a la luz
+        t = _ / 420; a, q = r.uniform(0, 6.3), r.random() ** .5; x, y = .5 + .4 * q * np.cos(a) - .05 * t, .3 + .27 * q * np.sin(a) - .05 * t
+        c = np.array([38, 56, 42]) * (1 - t) + np.array([112, 138, 78]) * t * (1.1 - .8 * y); s = .035; d.ellipse(P([(x - s, y - s * .6)])[0] + P([(x + s, y + s * .6)])[0], fill=tuple(int(max(0, v)) for v in c))
+    for i in range(24):                                  # volumen por franjas verticales
+        u0, u1 = i / 24, (i + 1) / 24; g = np.interp(u0, [0, .12, .3, .6, .9, 1], [.78, 1.08, 1.12, .92, .6, .54]); c = lambda q: tuple(int(v * g * q) for v in (206, 201, 187)) + (255,)
+        for y0, y1, w0, w1, q in ((.5, .555, .96, .96, 1.08), (.555, .585, .84, .84, .74), (.585, .84, .82, .5, .98), (.84, .88, .44, .44, .8), (.88, .93, .62, .62, 1.05), (.93, 1, .74, .74, .94)):
+            d.polygon(P([(.5 + (u0 - .5) * w0, y0), (.5 + (u1 - .5) * w0, y0), (.5 + (u1 - .5) * w1, y1), (.5 + (u0 - .5) * w1, y1)]), fill=c(q))
+    return _finish(im, im.width // K, im.height // K)
+
+
+def window_cat():
+    """Gato negro sentado de frente en un alféizar."""
+    K = 4; k = BS * K; im = Image.new("RGBA", (int(4.6 * k), int(5.4 * k)), (0, 0, 0, 0)); d = ImageDraw.Draw(im); blk, hi = (17, 18, 20), (58, 56, 54)
+    P = lambda pts: [(x * k, y * k) for x, y in pts]; E = lambda x, y, a, b, c: d.ellipse(P([(x - a, y - b)])[0] + P([(x + a, y + b)])[0], fill=c)
+    d.polygon(_smooth(P([(1.5, 2), (2.7, 2), (3.4, 3.8), (3.3, 5.35), (.9, 5.35), (.8, 3.8)]), 6), fill=blk); E(2.1, 1.45, 1.02, .88, blk); d.polygon(P([(1.15, 1.2), (1.2, .05), (1.95, .72)]), fill=blk); d.polygon(P([(3.05, 1.2), (3, .05), (2.25, .72)]), fill=blk)
+    d.line(P(_smooth([(3.1, 5.1), (4.1, 5), (4.2, 4.2), (4.1, 5.1)], 5)), fill=blk, width=int(.42 * k)); d.line(P([(1.1, 1.1), (1.05, 1.8), (.98, 3.8)]), fill=hi, width=int(.13 * k)); d.line(P([(2.1, 3.7), (2.1, 5.3)]), fill=(40, 40, 42), width=int(.1 * k))
+    for x in (1.7, 2.5):
+        E(x, 1.45, .2, .15, (176, 206, 112))
+    return _finish(im, im.width // K, im.height // K)
 
 
 def bake(im, x0, base_y):
-    """Pega un sprite (a S x) en el tile: x0 y base_y lógicos; la última fila cae en la fila lógica base_y."""
-    im = im.resize((im.width * BS // S, im.height * BS // S), Image.NEAREST)
+    """Pega un sprite (a BS x) en el tile: x0 y base_y lógicos; la última fila cae en la fila lógica base_y."""
     a_ = np.asarray(im, dtype=float)
     ys_, xs_ = np.nonzero(a_[..., 3] > 0)
     ty, tx = ys_ + int(round(base_y * BS + BS - im.height)), (xs_ + int(round(x0 * BS))) % (TW * BS)
@@ -1807,6 +1816,8 @@ for bi_ in (0, 5):                                           # macetones a los l
     for side_ in (-1, 1):
         pl = planter(7, 70 + bi_ * 2 + side_)
         bake(pl, bx_ + bw_ / 2 + side_ * 23 - lw(pl) / 2, AVE_TOP + 1)
+for bay_ in (0, 1):                                          # déjà vu: el mismo gato en dos ventanas iguales
+    bake(window_cat(), blds[4][0] + (blds[4][1] % 40) / 2 + bay_ * BAY + 6.6, AVE_TOP - G_FLOOR - 7)
 OUR_TREES = (24, 458, 612)                                  # (los canteros van en la capa del árbol)
 
 near[sl(0, 14), :, 3] = 0                                  # (queda fuera del cuadro)
