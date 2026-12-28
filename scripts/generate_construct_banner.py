@@ -650,7 +650,7 @@ def _band(mask, base, stops, y0, y1):
     return np.clip(np.array(base, float)[None, None] * k[:, None, None], 0, 255)
 
 
-VEH_RATIO = {"sedan": .31, "taxi": .31, "police": .31, "van": .42, "bus": .27}
+VEH_RATIO = {"sedan": .31, "taxi": .31, "van": .42, "bus": .27}
 VEH_WHEELS = {"bus": ([(.16, .87), (.74, .87)], .12), "van": ([(.165, .83), (.82, .83)], .165)}   # (centros, radio / alto)
 CAR_WHEELS = ([(.19, .79), (.8, .79)], .195)
 SPOKES, SPIN_N = 5, 6                                    # cuadros para girar un rayo (72°); después se repite
@@ -673,7 +673,7 @@ def spinning_wheels(im, length, kind, speed, x, y, flip=False, res=S):
     VSr = VS * res
     ratio = VEH_RATIO[kind]
     L, Hh = length * VSr, length * ratio * VSr
-    top_pad = int(Hh * (.14 if kind in ("taxi", "police") else .02))
+    top_pad = int(Hh * (.14 if kind == "taxi" else .02))
     wheels, rk = VEH_WHEELS.get(kind, CAR_WHEELS)
     r = Hh * rk
     dur = (2 * np.pi / SPOKES) * (r / VSr) / abs(speed)  # tiempo en avanzar un rayo
@@ -702,7 +702,7 @@ def vehicle_side(length, body, kind="sedan", res=S):
     VSr = VS * res                                      # supermuestreo sobre la resolución final
     ratio = VEH_RATIO[kind]
     L, Hh = length * VSr, length * ratio * VSr
-    top_pad = int(Hh * (.14 if kind in ("taxi", "police") else .02))
+    top_pad = int(Hh * (.14 if kind == "taxi" else .02))
     size = (int(L), int(Hh) + top_pad + VSr * 2)
     im = Image.new("RGBA", size, (0, 0, 0, 0)); d = ImageDraw.Draw(im)
     P = lambda pts: [(x * L, y * Hh + top_pad) for x, y in pts]
@@ -812,20 +812,6 @@ def vehicle_side(length, body, kind="sedan", res=S):
         ln([(0, .66), (.055, .66)], (126, 132, 132)); ln([(.945, .66), (1, .66)], (126, 132, 132))
         box(.002, .49, .04, .56, (30, 32, 34)); box(.002, .5, .028, .55, (242, 238, 212)); box(.03, .5, .043, .55, (196, 124, 48))
         box(.962, .45, 1, .56, (40, 16, 18)); box(.968, .46, 1, .52, (168, 34, 38)); box(.968, .53, 1, .55, (196, 190, 178))
-        if kind == "police":                                                                               # puertas blancas, barral, defensa
-            fill([(.339, .385), (.722, .37), (.722, .74), (.339, .74)], (214, 218, 214),
-                 [(0, 1.0), (.2, 1.08), (.5, .96), (.58, .8), (1, .6)], .37, .74)
-            ln([(.56, .37), (.56, .74)], (84, 90, 92)); ln([(.339, .6), (.722, .6)], (92, 98, 100), 1.5)
-            for hx in handles:
-                box(hx, .455, hx + .03, .485, (70, 76, 78))
-            box(-.0, .56, .012, .78, (22, 24, 26)); box(.012, .6, .03, .625, (22, 24, 26)); box(.012, .72, .03, .745, (22, 24, 26))
-            ln([(.87, .37), (.885, -.1)], (40, 44, 46))                                                    # antena
-            d.ellipse(P([(.345, .3)])[0] + P([(.365, .37)])[0], fill=(150, 158, 158))                    # busca
-            d.rounded_rectangle([L * .465, top_pad - Hh * .085, L * .635, top_pad + Hh * .012], radius=VSr, fill=(26, 28, 32))
-            d.rectangle([L * .472, top_pad - Hh * .07, L * .545, top_pad - Hh * .015], fill=(112, 30, 36))
-            d.rectangle([L * .555, top_pad - Hh * .07, L * .628, top_pad - Hh * .015], fill=(34, 54, 116))
-            for x_ in (.49, .6):
-                d.rectangle([L * x_, top_pad + Hh * .0, L * (x_ + .012), top_pad + Hh * .035], fill=(26, 28, 32))
         if kind == "taxi":
             d.rounded_rectangle([L * .51, top_pad - Hh * .1, L * .59, top_pad + Hh * .03], radius=VSr, fill=(40, 40, 38))
             d.rectangle([L * .518, top_pad - Hh * .08, L * .582, top_pad + Hh * .0], fill=(236, 226, 180))
@@ -3302,7 +3288,7 @@ o_x = PCX + PCL + 1                                      # entre el frente del p
 o_y = PBASE - OH
 foot_x = o_x + int(lw(ofr[0]) * .38 + 4.6 * OH / 24 + 1.6 * OH / 24)
 VCX = foot_x - 1                                         # paragolpe trasero del infractor bajo su pie
-vcar = vehicle_side(VCL, (122, 34, 40), "sedan").transpose(Image.FLIP_LEFT_RIGHT)
+vcar = parked_car(VCL, (112, 34, 40)).transpose(Image.FLIP_LEFT_RIGHT); vcar.info = dict(res=HR)
 v_y = PBASE - lh(vcar) + 2
 sign = no_parking_sign(40)
 SX, SY = VCX + VCL - 16, GROUND + 4 - lh(sign)       # en la vereda, junto al cordón, frente al infractor
