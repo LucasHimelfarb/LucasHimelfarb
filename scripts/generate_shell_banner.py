@@ -365,3 +365,99 @@ def camo(c, a, N, bg, x, y, q, seed, tint=1.):
     r_ = r_ * (1 + .1 * s) + (fr * 78 * s * tint)[..., None] * np.array([.66, 1, .92]) + (hi * 70 * s * tint)[..., None] * np.array([.8, 1, .95])
     out = np.where(on[..., None], r_, c); out = np.where(band[..., None], (128, 204, 178), out)
     return np.clip(out, 0, 255), a
+
+
+# ============================================================ piezas compartidas por las tomas
+def cloth(S, ph, wind=(.9, -.55, .25), off=None, n=230):
+    """Abrigo largo como superficie: cae de los hombros, se pliega y flamea. Devuelve la nube de puntos."""
+    c0 = sum(S.yoke) / 2; ax = unit(S.yoke[1] - S.yoke[0]); w = np.array(wind, float); s, a = np.meshgrid(np.linspace(0, 1, n * 2), np.linspace(-1, 1, n * 3), indexing="ij"); th = a * 2.65; tau = 2 * np.pi
+    r = .02 + .185 * smooth(0, .1, s) + .16 * s ** 1.3; fold = (.03 * np.sin(a * 13 + 1.2 * np.sin(ph * tau - s * 3)) + .02 * np.sin(a * 29 + 2)) * s ** .8
+    x, y = np.sin(th) * (r * 1.12 + fold), -np.cos(th) * (r * .8 + fold); z = .075 - 1.16 * s; gust = s ** 1.7 * (.34 + .1 * np.sin(ph * tau - s * 5 + a * 1.5) + .06 * np.sin(2 * ph * tau - s * 9 + a * 3))
+    P = c0 + x[..., None] * ax + np.stack([0 * x, y, z], -1) + gust[..., None] * w; P[..., 2] += .16 * gust * (1 + a)
+    if off is not None:                                    # suelto: rueda, se aplasta y se va con el viento
+        q = P - P.mean((0, 1)); rx, ry = off["rot"]; A = np.array([[np.cos(ry), 0, np.sin(ry)], [0, 1, 0], [-np.sin(ry), 0, np.cos(ry)]]) @ np.array([[1, 0, 0], [0, np.cos(rx), -np.sin(rx)], [0, np.sin(rx), np.cos(rx)]])
+        q[..., 2] += .16 * np.sin(q[..., 0] * 7 + ph * tau) + .1 * np.sin(q[..., 1] * 9 + 2 * ph * tau); P = q @ A.T * off["k"] + P.mean((0, 1)) + np.array(off["d"])
+    N = np.cross(np.gradient(P, axis=0), np.gradient(P, axis=1)); N /= np.linalg.norm(N, axis=-1, keepdims=True) + 1e-9
+    return P.reshape(-1, 3), N.reshape(-1, 3), COAT
+
+
+def looped(svgs, dt):
+    n = len(svgs); k = f"lp{n}"; rule = f"@keyframes {k}{{0%{{opacity:1}}{100 / n:.3f}%,100%{{opacity:0}}}}"
+    if rule not in css:
+        css.append(rule)
+    return "".join(f'<g opacity="{int(i == 0)}" style="animation:{k} {n * dt:g}s {(i - n) * dt:.2f}s infinite steps(1)">{s}</g>' for i, s in enumerate(svgs))
+
+
+def place(c, a, cx, cy, extra_alpha=None):
+    """Sprite centrado en (cx, cy), alineado a la grilla de píxeles."""
+    h, w = a.shape; al = a * 255. if extra_alpha is None else extra_alpha
+    return image(rgba(c, al), round((cx - w / R / 2) * R) / R, round((cy - h / R / 2) * R) / R)
+
+
+def pmap(fn, items):
+    with ThreadPoolExecutor(4) as ex:
+        return list(ex.map(fn, items))
+
+
+BACK = np.array([(1, 0, 0), (0, .2, .98), (0, -.98, .2)])      # cámara detrás, apenas desde arriba
+AMB = dict(key=(-.62, .3, .35), kc=(120, 170, 168), low=(150, 160, 96), amb=.36, rim=1.25)
+
+
+# ============================================================ toma 1: la cornisa
+def shot_ledge():
+    C = city(7, (-420, 420), (20, 1100), lambda x, y: 60 + min(150, y * .32)); cam = camera((8, -14, 205), 0, -.4, 190); bg = shade(cam, C); s = photo(bg)
+    pj = lambda x, y: ((q := cam["M"] @ (np.array([x, y, .5]) - cam["o"]))[0] / q[2] * 190 + W / 2, H / 2 - q[1] / q[2] * 190, 190 / q[2])
+    for lane, (x, col, d) in enumerate(((-9, "#ffe9b8", -1), (-4.5, "#ffe9b8", -1), (4.5, "#ff5a4a", 1), (9, "#ff5a4a", 1))):      # tráfico de la avenida
+        k = f"av{lane}"; ys = np.linspace(70, 900, 12)[::d]; css.append(f"@keyframes {k}{{" + "".join(f"{i / 11 * 100:.1f}%{{transform:translate({pj(x, y)[0]:.2f}px,{pj(x, y)[1]:.2f}px) scale({pj(x, y)[2]:.3f})}}" for i, y in enumerate(ys)) + "}")
+        for j in range(9):
+            s += f'<g style="animation:{k} 34s {-34 * (j + (lane * .37) % 1) / 9:.1f}s infinite linear"><rect x="-1.1" y="-.6" width=".9" height="1.2" fill="{col}"/><rect x=".3" y="-.6" width=".9" height="1.2" fill="{col}"/></g>'
+    for x, y, d in ((61, 21.5, 0), (106, 26, .8), (243, 17.4, 1.5), (300, 34, .4)):
+        s += f'<circle cx="{x}" cy="{y}" r="2.2" fill="url(#red)" style="animation:bk 2.4s {-d}s infinite"/>'
+    # cornisa de hormigón con labio metálico y un mástil
+    im = Image.new("RGBA", (W * R * 2, H * R * 2)); d = ImageDraw.Draw(im); k = R * 2; P = lambda p: [(x * k, y * k) for x, y in p]
+    d.polygon(P([(-2, 104), (196, 109.4), (186, 130), (-2, 130)]), fill=(34, 44, 47)); d.polygon(P([(-2, 104), (196, 109.4), (195, 111.6), (-2, 106.6)]), fill=(74, 92, 92)); d.polygon(P([(-2, 106.6), (195, 111.6), (194.6, 112.6), (-2, 107.8)]), fill=(12, 17, 20))
+    d.polygon(P([(196, 109.4), (201, 107), (192, 130), (186, 130)]), fill=(18, 25, 28)); d.line(P([(-2, 104), (196, 109.4), (201, 107)]), fill=(150, 184, 172), width=3)
+    for x in range(8, 190, 26):
+        d.line(P([(x, 107.6 + x * .026), (x - 1.5, 130)]), fill=(20, 27, 30), width=3)
+    for x, w_, t in ((24, 1.5, 34), (30, .9, 58), (18.5, .8, 70)):
+        d.polygon(P([(x, 106), (x + w_, 106), (x + w_ * .7, t), (x + w_ * .3, t)]), fill=(15, 21, 25)); d.line(P([(x + w_, 106), (x + w_ * .7, t)]), fill=(84, 110, 108), width=2)
+    for y, a, b in ((44, 18, 32), (50, 20, 30), (64, 22, 35), (78, 16, 34)):
+        d.line(P([(a, y), (b, y + .4)]), fill=(20, 28, 32), width=5); d.line(P([(a, y - .4), (b, y)]), fill=(66, 88, 88), width=1)
+    L = np.asarray(im.resize((W * R, H * R), Image.BOX), float); n = fbm(W * R, H * R, 88, base=30)[..., None]; ledge = image(rgba(posterize(L[..., :3] * (.72 + .56 * n), 40), (L[..., 3] > 128) * 255))
+    px, cx, cy = 168, 118, 67.6; size = (3.0, 2.1); hair = lambda t: (.75 + .15 * np.sin(t * 6.283), -.72, -.15 + .1 * np.cos(t * 6.283)); stand = lambda t: pose(hair=hair(t), look=(-.25, -.2, 1), ual=(-.36, -1, .02), fal=(-.08, -1, .2), uar=(.36, -1, .02), far=(.08, -1, .2), thl=(-.2, -1, .02), thr=(.2, -1, -.02))
+    paint_ = lambda S, ex=None, sz=size, sk=None: sprite(S, BACK, sz, px, ex, 40, **AMB)
+    def with_coat(i):
+        S = skeleton(stand(i / 8), True); c, a, *_ = paint_(S, [cloth(S, i / 8)]); return place(c, a, cx, cy)
+    def bare(i):
+        c, a, *_ = paint_(skeleton(stand(i / 4))); return place(c, a, cx, cy)
+    def fly(i):
+        t = (i + 1) / 13; S = skeleton(stand(0), True); w = (4.6, 4.2); c, a, *_ = sprite([], BACK, w, px, [cloth(S, i / 8 + .2, off=dict(rot=(1.5 * t, -.9 * t), k=1 - .45 * t, d=(2.1 * t ** 1.4, .4 * t, .75 * np.sin(t * 2.6))))], 24, **AMB); dx = 170 * max(0, t - .45) ** 1.3; return place(c, a, cx + dx, cy - 30 * max(0, t - .5))
+    crouch = pose(up=(0, .42, .9), hair=(.5, -.8, .2), ual=(-.75, -.75, -.5), fal=(-.4, -.9, -.1), uar=(.75, -.75, -.5), far=(.4, -.9, -.1), thl=(-.28, -.8, .72), shl=(-.05, -1, -.62), thr=(.28, -.8, .72), shr=(.05, -1, -.62)); lean = pose(up=(0, .86, .5), hair=(.3, -.5, -.7), ual=(-1, .1, -.3), fal=(-1, .35, -.1), uar=(1, .1, -.3), far=(1, .35, -.1), thl=(-.14, -1, .12), shl=(-.04, -1, -.3), thr=(.16, -1, -.12), shr=(.04, -1, -.4))
+    dive = pose(up=(.12, .8, -.6), hair=(0, .1, -1), ual=(-1, .5, -.2), fal=(-.9, .6, .1), uar=(1, .5, -.2), far=(.9, .6, .1), thl=(-.22, -1, .3), shl=(-.05, -1, -.6), thr=(.2, -1, .02), shr=(.05, -1, -.25))
+    keys = [(0, stand(0)), (.3, crouch), (.42, crouch), (.62, lean), (1, dive)]
+    def leap(i):
+        t = i / 21; j = max(q for q in range(4) if keys[q][0] <= t); p = mixpose(keys[j][1], keys[j + 1][1], smooth(0, 1, (t - keys[j][0]) / (keys[j + 1][0] - keys[j][0]))); f = max(0, (t - .56) / .44)
+        S = skeleton(p); foot = min(min(q[0][2], q[1][2]) for q in S); lift = 0 if f > 0 else -.905 - foot; k = 1 / (1 + 1.5 * f ** 1.5); c, a, *_ = sprite(S, BACK, (2.6, 2.4), int(px * k), None, 40, **AMB)
+        return f > .12, place(c, a, cx + 10 * f, cy - lift * px / R * .98 - 26 * f + 118 * f ** 2.1)
+    A, B_, F, J = pmap(with_coat, range(8)), pmap(bare, range(4)), pmap(fly, range(13)), pmap(leap, range(22))
+    dt = 2.3 / 22; s += frames(5, 7.3, [q if b else "" for b, q in J]) + ledge + during(0, 3.4, looped(A, .13)) + during(3.4, 5, looped(B_, .13)) + frames(5, 7.3, ["" if b else q for b, q in J]) + frames(3.4, 5.1, F)
+    return s
+
+
+# ============================================================ montaje
+css.append("@keyframes bk{0%,45%{opacity:.9}50%,100%{opacity:.08}}")
+for gid, c, op in (("red", "#ff4038", .9), ("cg", "#1f9a5c", .28)):
+    defs.append(f'<radialGradient id="{gid}"><stop offset="0" stop-color="{c}" stop-opacity="{op}"/><stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>')
+defs.append('<radialGradient id="vig" cx=".5" cy=".5" r=".75"><stop offset=".5" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".6"/></radialGradient>')
+SHOTS = ((0, 8, shot_ledge),)
+for t0, t1, make in SHOTS:
+    body.append(during(t0, t1, make()))
+body.append(f'<rect width="{W}" height="{H}" fill="url(#vig)"/>')
+fd = f"{.5 / T * 100:.2f}"; css.append(f"@keyframes fade{{0%{{opacity:1}}{fd}%{{opacity:0}}{100 - float(fd):.2f}%{{opacity:0}}100%{{opacity:1}}}}")
+body.append(f'<rect width="{W}" height="{H}" fill="#020605" opacity="0" style="animation:fade {T}s infinite linear"/>')
+body.append(f'<path d="M0 0h{W}v6H0zM0 {H - 6}h{W}v6H0z"/>')
+svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{OUT_W}" height="{OUT_H}"><defs>{"".join(defs)}</defs>'
+       f'<style>{"".join(css)}</style><rect width="{W}" height="{H}" fill="#020605"/>{"".join(body)}</svg>')
+out = ROOT / "assets" / "lucas-himelfarb-shell.svg"
+out.write_text(svg)
+print(f"{out} ({len(svg) // 1024} KB)")
